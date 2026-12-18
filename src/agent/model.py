@@ -1,138 +1,91 @@
+import torch
 import torch.nn as nn
+import torch.nn.functional as F
+from torch.nn.utils.fusion import fuse_conv_bn_eval
 
-class ChessNet(nn.Module):
-    def __init__(self):
-        super(ChessNet, self).__init__()
-
-        #First Convolutional Layer
-        self.conv1 = nn.Conv2d(119, 256, kernel_size = 3, padding = 1)
-
-        #First Residual Layer
-        self.conv2 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv3 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-
-        #Second Residual Layer
-        self.conv4 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv5 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-
-        #Third Residual Layer
-        self.conv6 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv7 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-
-        #Fourth Residual Layer
-        self.conv8 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv9 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-
-        #Fifth Residual Layer
-        self.conv10 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv11 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-
-        #Sixth Residual Layer
-        self.conv12 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv13 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-
-        #Seventh Residual Layer
-        self.conv14 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
-        self.conv15 = nn.Conv2d(256,256, kernel_size = 3, padding = 1)
+INPUT_PLANES = 119
+POLICY_PLANES = 73
 
 
-        #Value Head
-        self.conv_Value = nn.Conv2d(256, 1, kernel_size = 1)
-        self.linear1 = nn.Linear(1 * 8 * 8, 256)
-        self.linear2 = nn.Linear(256, 1)
-
-        #Policy Head
-        self.conv_Policy = nn.Conv2d(256, 2, kernel_size = 1)
-        self.linear3 = nn.Linear(2 * 8 * 8, 4672)
-
-        # Batch Normalization layers - one for each conv layer
-        self.bn1 = nn.BatchNorm2d(256)   # for conv1
-        self.bn2 = nn.BatchNorm2d(256)   # for conv2
-        self.bn3 = nn.BatchNorm2d(256)   # for conv3
-        self.bn4 = nn.BatchNorm2d(256)   # for conv4
-        self.bn5 = nn.BatchNorm2d(256)   # for conv5
-        self.bn6 = nn.BatchNorm2d(256)   # for conv6
-        self.bn7 = nn.BatchNorm2d(256)   # for conv7
-        self.bn8 = nn.BatchNorm2d(256)   # for conv8
-        self.bn9 = nn.BatchNorm2d(256)   # for conv9
-        self.bn10 = nn.BatchNorm2d(256)  # for conv10
-        self.bn11 = nn.BatchNorm2d(256)  # for conv11
-        self.bn12 = nn.BatchNorm2d(256)  # for conv12
-        self.bn13 = nn.BatchNorm2d(256)  # for conv13
-        self.bn14 = nn.BatchNorm2d(256)  # for conv14
-        self.bn15 = nn.BatchNorm2d(256)  # for conv15
-        
-        # Head batch norms
-        self.bn_value = nn.BatchNorm2d(1)    # for value head
-        self.bn_policy = nn.BatchNorm2d(2)   # for policy head
-        
-        # Activation functions and identity
-        self.relu = nn.ReLU()
-        self.tanh = nn.Tanh()
-        self.skip_connection = nn.Identity()
+class ResidualBlock(nn.Module):
+    def __init__(self, filters):
+        super().__init__()
+        self.conv1 = nn.Conv2d(filters, filters, 3, padding=1, bias=False)
+        self.bn1 = nn.BatchNorm2d(filters)
+        self.conv2 = nn.Conv2d(filters, filters, 3, padding=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(filters)
 
     def forward(self, x):
+        y = F.relu(self.bn1(self.conv1(x)))
+        return F.relu(x + self.bn2(self.conv2(y)))
 
-        #First Convolutional Layer
-        x = self.relu(self.bn1(self.conv1(x)))
 
-        #First Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn2(self.conv2(x)))
-        x = self.bn3(self.conv3(x))
-        x += identity
-        x = self.relu(x)
+class ChessNet(nn.Module):
+    """
+    AlphaZero style residual network.
 
-        #Second Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn4(self.conv4(x)))
-        x = self.bn5(self.conv5(x))
-        x += identity
-        x = self.relu(x)
+    Returns (policy_logits, value): logits have shape (batch, 4672), laid out as
+    (row, col, plane) to match board.move_to_index, and value is in [-1, 1] from
+    the perspective of the side to move.
+    """
 
-        #Third Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn6(self.conv6(x)))
-        x = self.bn7(self.conv7(x))
-        x += identity
-        x = self.relu(x)
+    def __init__(self, blocks=10, filters=128):
+        super().__init__()
+        self.blocks = blocks
+        self.filters = filters
+        self.conv_in = nn.Conv2d(INPUT_PLANES, filters, 3, padding=1, bias=False)
+        self.bn_in = nn.BatchNorm2d(filters)
+        self.tower = nn.ModuleList(ResidualBlock(filters) for _ in range(blocks))
 
-        #Fourth Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn8(self.conv8(x)))
-        x = self.bn9(self.conv9(x))
-        x += identity
-        x = self.relu(x)
+        # Convolutional policy head (as AlphaZero uses for chess): every logit is
+        # computed at the square the piece moves from.
+        self.policy_conv = nn.Conv2d(filters, filters, 3, padding=1, bias=False)
+        self.policy_bn = nn.BatchNorm2d(filters)
+        self.policy_out = nn.Conv2d(filters, POLICY_PLANES, 1)
 
-        #Fifth Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn10(self.conv10(x)))
-        x = self.bn11(self.conv11(x))
-        x += identity
-        x = self.relu(x)
+        self.value_conv = nn.Conv2d(filters, 32, 1, bias=False)
+        self.value_bn = nn.BatchNorm2d(32)
+        self.value_fc1 = nn.Linear(32 * 64, 256)
+        self.value_fc2 = nn.Linear(256, 1)
 
-        #Sixth Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn12(self.conv12(x)))
-        x = self.bn13(self.conv13(x))
-        x += identity
-        x = self.relu(x)
+    def forward(self, x):
+        x = F.relu(self.bn_in(self.conv_in(x)))
+        for block in self.tower:
+            x = block(x)
 
-        #Seventh Residual Layer
-        identity = self.skip_connection(x)
-        x = self.relu(self.bn14(self.conv14(x)))
-        x = self.bn15(self.conv15(x))
-        x += identity
-        x = self.relu(x)
+        policy = F.relu(self.policy_bn(self.policy_conv(x)))
+        policy = self.policy_out(policy).permute(0, 2, 3, 1).flatten(1)
 
-        #Value Head
-        value = self.relu(self.bn_value(self.conv_Value(x)))
-        value = value.view(-1, 1*8*8)
-        value = self.tanh(self.linear2(self.relu(self.linear1(value))))
-
-        #Policy Head
-        policy = self.relu(self.bn_policy(self.conv_Policy(x)))
-        policy = policy.view(-1, 2*8*8)
-        policy = self.linear3(policy)  # Return raw logits, no softmax
-
+        value = F.relu(self.value_bn(self.value_conv(x))).flatten(1)
+        value = torch.tanh(self.value_fc2(F.relu(self.value_fc1(value))))
         return policy, value
+
+    def fuse_for_inference(self):
+        """Fold batch norms into the convolutions. Inference only."""
+        self.eval()
+
+        def fuse(owner, conv, bn):
+            setattr(owner, conv, fuse_conv_bn_eval(getattr(owner, conv), getattr(owner, bn)))
+            setattr(owner, bn, nn.Identity())
+
+        fuse(self, 'conv_in', 'bn_in')
+        fuse(self, 'policy_conv', 'policy_bn')
+        fuse(self, 'value_conv', 'value_bn')
+        for block in self.tower:
+            fuse(block, 'conv1', 'bn1')
+            fuse(block, 'conv2', 'bn2')
+        return self
+
+
+def network_from_state_dict(state):
+    """Build a ChessNet whose size matches a saved state dict."""
+    blocks = len({k.split('.')[1] for k in state if k.startswith('tower.')})
+    net = ChessNet(blocks=blocks, filters=state['conv_in.weight'].shape[0])
+    net.load_state_dict(state)
+    return net
+
+
+def load_network(weight_path, device='cpu'):
+    """Load weights from disk. Raises if the file is missing or unreadable."""
+    state = torch.load(weight_path, map_location='cpu', weights_only=True)
+    return network_from_state_dict(state).to(device)

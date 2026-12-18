@@ -1,233 +1,117 @@
-#!/usr/bin/env python3
 """
-Evaluation Worker for Aldarion Chess Engine
-Continuous worker that evaluates next-generation models against the best model
+Evaluation worker: decides whether the latest candidate becomes the best model.
 """
-
-import os
-import time
+import json
 import logging
-import multiprocessing as mp
+import os
+import random
+import time
+from datetime import datetime
 
-# Import Aldarion modules
 from src.lib.model_manager import ModelManager
-from src.training.parallel_utils import run_parallel_task_execution
-from src.training.parallel_workers import evaluation_worker_process
+from src.training.match import play_match
 
 logger = logging.getLogger(__name__)
 
 
-def start_evaluation_worker(config):
-    """
-    Start the continuous evaluation worker
-    """
-    
-    mp.set_start_method('spawn', force=True)
-    model_manager = ModelManager(config)
-    eval_config = config.eval
-    
-    logger.info(f" ")
-    logger.info("Starting evaluation worker")
-    logger.info(f"Evaluation configuration:")
-    logger.info(f"Games per evaluation: {eval_config.game_num}")
-    logger.info(f"Replace rate threshold: {eval_config.replace_rate}")
-    logger.info(f"Max game length: {eval_config.max_game_length}")
-    logger.info(f"Simulations per move: {eval_config.simulation_num_per_move}")
-    
-    evaluation_count = 0
-    
-    try:
-        while True:
+def log_match(config, player_a, player_b, result, **extra):
+    """Append a match with all its games to logs/matches.jsonl"""
+    entry = {'time': datetime.now().isoformat(timespec='seconds'),
+             'player_a': os.path.basename(player_a), 'player_b': os.path.basename(player_b),
+             **extra, **result}
+    with open(config.resource.match_log_path, 'a') as f:
+        f.write(json.dumps(entry) + '\n')
 
-            # Check for next-generation models to evaluate
-            ng_model_dirs = model_manager.get_next_generation_model_dirs()
-            if not ng_model_dirs:
-                logger.info(f"Can't find next candidate model")
-                time.sleep(30)
-                continue
-            
-            # Reverse to evaluate oldest models first (FIFO)
-            ng_model_dirs.reverse()
-            
-            # Load best model
-            best_model_path = config.resource.model_best_weight_path
-            if not os.path.exists(best_model_path):
-                logger.info(f"Can't find best model")
-                time.sleep(30)
-                continue
-            
-            evaluation_count += 1
-            logger.info(f" ")
-            logger.info(f"Starting evaluation #{evaluation_count}")
-            
-            # Evaluate models (newest first if configured)
-            if eval_config.evaluate_latest_first:
-                ng_model_dirs = ng_model_dirs[:1]  # Only evaluate latest
-            
-            for model_dir in ng_model_dirs:
-                model_name = os.path.basename(model_dir)
-                ng_model_path = os.path.join(model_dir, config.resource.next_generation_model_weight_filename)
-                
-                if not os.path.exists(ng_model_path):
-                    logger.warning(f"Model weights not found: {ng_model_path}")
-                    continue
-                
-                logger.info(f" ")
-                logger.info(f"Evaluating {model_name} vs best model")
-                
-                # Run evaluation
-                start_time = time.time()
-                results = evaluate_models(
-                    old_model_path=best_model_path,
-                    new_model_path=ng_model_path,
-                    config=config
-                )
-                evaluation_time = time.time() - start_time
-                
-                if results is None:
-                    logger.error(f"Evaluation failed for {model_name}")
-                    continue
-                
-                # Calculate score rate (wins + 0.5 * draws)
-                score_rate = results['score_rate']
-                
-                logger.info(f"Evaluation complete for {model_name}:")
-                logger.info(f"Games played: {results['total_games']}")
-                logger.info(f"Score rate: {score_rate:.1f}%")
-                logger.info(f"New model wins: {results['new_model_wins']}")
-                logger.info(f"Old model wins: {results['old_model_wins']}")
-                logger.info(f"Draws: {results['draws']}")
-                logger.info(f"Evaluation time: {evaluation_time:.1f}s ({evaluation_time/60:.1f}m)")
-                
-                threshold = eval_config.replace_rate * 100
-                if score_rate > threshold:
-                    logger.info(f"=====PROMOTING MODEL: {model_name}=====")
-                    logger.info(f"Score rate {score_rate:.1f}% > {threshold:.1f}% threshold")
-                    
-                    # Load and promote the new model
-                    new_model = model_manager.load_next_generation_model(model_dir)
-                    if new_model:
-                        model_manager.save_as_best_model(new_model)
-                        logger.info(f"{model_name} is now the best model")
-                        
-                        # Archive the old candidate model
-                        model_manager.archive_model(model_dir)
-                        logger.info(f"{model_name} archived")
-                    else:
-                        logger.error(f"Failed to load model {model_name} for promotion")
 
-                else:
-                    logger.info(f"=-=-=REJECTING MODEL: {model_name}=-=-=")
-                    logger.info(f"Score rate {score_rate:.1f}% <= {threshold:.1f}% threshold")
-                    
-                    # Archive the failed candidate model
-                    model_manager.archive_model(model_dir)
-                    logger.info(f"{model_name} archived")
-                
-                # Clean up old archives periodically
-                if evaluation_count % 10 == 0:
-                    removed = model_manager.cleanup_old_archives(max_archives=10)
-                    if removed > 0:
-                        logger.info(f"Cleaned up {removed} old archived models")
-                
-                time.sleep(5)
-            
-            time.sleep(30)
-            
-    except KeyboardInterrupt:
-        logger.info("Evaluation worker stopped by user")
-        return True
-    except Exception as e:
-        logger.error(f"Evaluation worker failed: {e}")
-        logger.exception("Evaluation worker error details")
+def format_result(result):
+    return (f"+{result['wins']} ={result['draws']} -{result['losses']}, "
+            f"{result['score']:.1%} ± {result['error']:.1%}, Elo {result['elo']:+.0f}")
+
+
+def evaluate_candidate(config, models, candidate):
+    """Returns True if the candidate should be promoted"""
+    ev = config.eval
+    name = os.path.basename(candidate)
+    champions = models.get_champions()
+
+    result = play_match(candidate, config.resource.best_weight_path, ev.game_num, config)
+    better = result['score'] - ev.promotion_z * result['error'] > 0.5
+    log_match(config, candidate, champions[-1], result, passed=better)
+    logger.info(f"{name} vs best ({os.path.basename(champions[-1])}): {format_result(result)}")
+    if not better:
         return False
 
+    # Beating the latest champion is not enough if it means losing to an older one
+    if len(champions) > 1:
+        older = random.choice(champions[:-1][-10:])
+        result = play_match(candidate, older, ev.regression_game_num, config)
+        better = result['score'] > 0.5
+        log_match(config, candidate, older, result, passed=better)
+        logger.info(f"{name} vs older champion {os.path.basename(older)}: {format_result(result)}")
+    return better
 
-def evaluate_models(old_model_path, new_model_path, config):
+
+def check_progress(config, models):
     """
-    Evaluate two models against each other
+    Measure the new champion with fresh games that had no influence on its promotion:
+    against the fixed reference opponent, the champion 5 generations back and the first
+    trained one. If promotions were only noise, these scores would stay around 50%.
     """
-    eval_config = config.eval
-    
-    task_config = {
-        'total_tasks': eval_config.game_num,
-        'num_simulations': eval_config.simulation_num_per_move,
-        'old_model_path': old_model_path,
-        'new_model_path': new_model_path,
-        'max_game_length': eval_config.max_game_length,
-        'c_puct': eval_config.c_puct,
-        'tau_decay_rate': eval_config.tau_decay_rate,
-        'noise_eps': eval_config.noise_eps,
-        'seed': int(time.time()) % 10000  # Dynamic seed
-    }
-    total_cpus = mp.cpu_count()
-    cpu_utilization = min(0.9, eval_config.max_processes / total_cpus)
-    
-    logger.debug(f"Running {eval_config.game_num} evaluation games")
-    
+    champions = models.get_champions()
+    newest = champions[-1]
+    opponents = ['material']
+    if len(champions) > 6:
+        opponents.append(champions[-6])
+    if len(champions) > 2 and champions[1] not in opponents:
+        opponents.append(champions[1])
+    for opponent in opponents:
+        result = play_match(newest, opponent, config.eval.progress_game_num, config)
+        log_match(config, newest, opponent, result, progress=True)
+        logger.info(f"PROGRESS {os.path.basename(newest)} vs {os.path.basename(opponent)}: "
+                    f"{format_result(result)}")
+
+
+def start_evaluation_worker(config):
+    models = ModelManager(config)
+    logger.info(f"Evaluating with {config.eval.game_num} games per candidate, "
+                f"{config.eval.simulation_num_per_move} simulations per move")
+    failures = 0
     try:
-        game_results, process_statistics = run_parallel_task_execution(
-            task_config=task_config,
-            worker_function=evaluation_worker_process,
-            cpu_utilization=cpu_utilization
-        )
-        
-        if not game_results:
-            logger.error("No evaluation games completed")
-            return None
-        
-        # Process results
-        successful_games = [r for r in game_results if 'error' not in r]
-        failed_games = [r for r in game_results if 'error' in r]
-        
-        if len(failed_games) > 0:
-            logger.warning(f"{len(failed_games)} evaluation games failed")
-        
-        if len(successful_games) == 0:
-            logger.error("No successful evaluation games")
-            return None
-        
-        # Count results from new model's perspective
-        new_model_wins = 0
-        old_model_wins = 0
-        draws = 0
-        
-        for game in successful_games:
-            result = game['result']
-            white_is_new = game['white_is_new']
-            
-            if result == 1.0:  # White wins
-                if white_is_new:
-                    new_model_wins += 1
-                else:
-                    old_model_wins += 1
-            elif result == -1.0:  # Black wins
-                if not white_is_new:  # Black is new model
-                    new_model_wins += 1
-                else:
-                    old_model_wins += 1
-            else:  # Draw
-                draws += 1
-        
-        total_games_played = len(successful_games)
-        
-        # Calculate score-based win rate (AlphaZero style: win=1.0, draw=0.5, loss=0.0)
-        new_model_score = new_model_wins + 0.5 * draws
-        score_rate = new_model_score / total_games_played * 100
-        
-        return {
-            'new_model_wins': new_model_wins,
-            'old_model_wins': old_model_wins,
-            'draws': draws,
-            'total_games': total_games_played,
-            'score_rate': score_rate,
-            'new_model_score': new_model_score,
-            'successful_games': successful_games,
-            'failed_games': failed_games,
-            'process_statistics': process_statistics
-        }
-        
-    except Exception as e:
-        logger.error(f"Evaluation execution failed: {e}")
-        logger.exception("Evaluation error details")
-        return None
+        while True:
+            candidates = models.get_candidates()
+            if not candidates or not models.has_best_model():
+                time.sleep(10)
+                continue
+
+            # Newer candidates continue from older ones, so only the newest matters
+            for stale in candidates[:-1]:
+                models.archive(stale)
+            candidate = candidates[-1]
+
+            start = time.time()
+            try:
+                promoted = evaluate_candidate(config, models, candidate)
+            except Exception:
+                failures += 1
+                logger.exception(f"Evaluation of {os.path.basename(candidate)} failed, "
+                                 f"it will be repeated")
+                if failures >= 5:
+                    raise
+                time.sleep(30)
+                continue
+            failures = 0
+
+            name = os.path.basename(candidate)
+            minutes = (time.time() - start) / 60
+            if promoted:
+                generation = models.promote(candidate)
+                logger.info(f"PROMOTED {name} to generation {generation} ({minutes:.1f} min)")
+                try:
+                    check_progress(config, models)
+                except Exception:
+                    logger.exception("Progress check failed, continuing without it")
+            else:
+                models.archive(candidate)
+                logger.info(f"Rejected {name} ({minutes:.1f} min)")
+    except KeyboardInterrupt:
+        logger.info("Evaluation worker stopped by user")

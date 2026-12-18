@@ -1,88 +1,99 @@
 """
-Base configuration system for Aldarion Chess Engine
+Configuration for Aldarion. Every setting here is used; change it here, nowhere else.
 """
 import os
 
 
 class Config:
-    
-    def __init__(self):
+
+    def __init__(self, data_dir=None):
+        self.model = ModelConfig()
         self.trainer = TrainerConfig()
-        self.selfplay = SelfPlayConfig() 
+        self.selfplay = SelfPlayConfig()
         self.eval = EvaluateConfig()
-        self.resource = ResourceConfig()
+        self.resource = ResourceConfig(data_dir)
+
+
+class ModelConfig:
+
+    def __init__(self):
+        self.blocks = 10
+        self.filters = 128
 
 
 class TrainerConfig:
-    
+
     def __init__(self):
-        self.min_data_size_to_learn = 40000
-        self.batch_size = 512
-        self.epoch_to_checkpoint = 1
-        self.dataset_size = 1000000
-        self.start_total_steps = 0
-        self.load_data_steps = 5
-        self.loss_weights = [1.0, 1.0]  # [policy, value]
-        self.lr = 0.005
+        self.device = 'cuda:0'
+        self.batch_size = 1024
+        self.lr = 0.02
+        self.warmup_steps = 300
         self.momentum = 0.9
         self.weight_decay = 1e-4
-        self.max_candidate_pool_size = 5
+        self.loss_weights = [1.0, 1.0]      # [policy, value]
+        self.ema_decay = 0.995              # candidates are a running average of the weights
+
+        self.min_data_size_to_learn = 50000
+        self.dataset_size = 1500000         # positions kept on disk and in memory
+        self.min_window = 200000            # the window grows from here ...
+        self.window_fraction = 0.5          # ... to this share of all positions ever played
+        self.samples_per_position = 4.0     # how often each new position is trained on
+        self.steps_per_candidate = 500
 
 
 class SelfPlayConfig:
-    
+
     def __init__(self):
-        self.max_processes = 12
-        self.simulation_num_per_move = 450
+        self.processes = 28                 # spread evenly over the GPUs
+        self.games_per_process = 128        # played at the same time, in two batches
+        self.simulation_num_per_move = 200
         self.c_puct = 1.5
+        self.fpu_reduction = 0.2
         self.noise_eps = 0.25
         self.dirichlet_alpha = 0.3
-        self.tau_decay_rate = 0.99
-        self.max_game_length = 1000
-        self.games_per_batch = 12
+        self.temperature = 1.0
+        self.temperature_plies = 30         # the most visited move is played after this
+        self.max_game_length = 400          # plies, then the game is a draw
+        self.positions_per_file = 4000
 
 
 class EvaluateConfig:
-    
+
     def __init__(self):
-        self.game_num = 64
-        self.replace_rate = 0.55
-        self.evaluate_latest_first = False
-        self.max_game_length = 1000
-        self.max_processes = 16
-        self.simulation_num_per_move = 250
-        self.c_puct = 1.0
-        self.tau_decay_rate = 0.6
-        self.noise_eps = 0
+        self.processes = 8
+        self.game_num = 400
+        self.simulation_num_per_move = 100
+        self.c_puct = 1.5
+        self.fpu_reduction = 0.2
+        self.max_game_length = 400
+        # Promote only if the score is above 50% by this many standard errors.
+        # 1.645 promotes an equally strong candidate 5% of the time.
+        self.promotion_z = 1.645
+        # A candidate must also not lose to one random older champion.
+        self.regression_game_num = 200
+        self.progress_game_num = 200        # per opponent, after every promotion
+        self.max_archives = 10
+
 
 class ResourceConfig:
-    """Configuration for file paths and resources"""
-    
-    def __init__(self):
+    """File locations"""
+
+    def __init__(self, data_dir=None):
         self.project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        
-        # Model paths
-        self.model_dir = os.path.join(self.project_dir, "data", "models")
-        self.model_best_config_path = os.path.join(self.model_dir, "best", "model_config.json")
-        self.model_best_weight_path = os.path.join(self.model_dir, "best", "model_weight.pth")
-        
-        # Next generation model paths
-        self.next_generation_model_dir = os.path.join(self.model_dir, "candidates")
-        self.next_generation_model_dirname_tmpl = "model_%s"
-        self.next_generation_model_config_filename = "model_config.json"
-        self.next_generation_model_weight_filename = "model_weight.pth"
-        
-        # Training data paths
-        self.play_data_dir = os.path.join(self.project_dir, "data", "training_data")
-        self.play_data_filename_tmpl = "play_%s.pkl"
-        
-        # Log paths
-        self.log_dir = os.path.join(self.project_dir, "logs")
-        
-        # Ensure directories exist
-        os.makedirs(self.model_dir, exist_ok=True)
-        os.makedirs(os.path.join(self.model_dir, "best"), exist_ok=True)
-        os.makedirs(self.next_generation_model_dir, exist_ok=True)
-        os.makedirs(os.path.join(self.next_generation_model_dir, "copies"), exist_ok=True)
-        os.makedirs(self.play_data_dir, exist_ok=True)
-        os.makedirs(self.log_dir, exist_ok=True)
+        data_dir = data_dir or os.path.join(self.project_dir, "data")
+
+        self.model_dir = os.path.join(data_dir, "models")
+        self.best_dir = os.path.join(self.model_dir, "best")
+        self.best_weight_path = os.path.join(self.best_dir, "model_weight.pth")
+        self.champion_dir = os.path.join(self.model_dir, "champions")
+        self.candidate_dir = os.path.join(self.model_dir, "candidates")
+        self.archive_dir = os.path.join(self.model_dir, "archive")
+        self.trainer_state_path = os.path.join(self.model_dir, "trainer_state.pth")
+        self.play_data_dir = os.path.join(data_dir, "training_data")
+        self.log_dir = os.path.join(self.project_dir, "logs") if data_dir.startswith(
+            self.project_dir) else os.path.join(data_dir, "logs")
+        self.match_log_path = os.path.join(self.log_dir, "matches.jsonl")
+
+        for path in (self.best_dir, self.champion_dir, self.candidate_dir, self.archive_dir,
+                     self.play_data_dir, self.log_dir):
+            os.makedirs(path, exist_ok=True)

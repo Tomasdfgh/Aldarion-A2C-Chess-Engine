@@ -1,104 +1,75 @@
 #!/usr/bin/env python3
 """
-Main entry point for Aldarion Chess Engine parallel training system
+Main entry point for Aldarion. Run from the project directory: python -m src.run <command>
 """
-import sys
 import argparse
 import logging
 import os
 
-#Local Imports
-from src.worker.selfplay_worker import start_selfplay_worker
-from src.worker.training_worker import start_training_worker
-from src.worker.evaluation_worker import start_evaluation_worker
-from src.lib.model_manager import ModelManager
+from src.config import Config
 from src.lib.data_manager import DataManager
-from .config import Config
+from src.lib.model_manager import ModelManager
 
 
-def setup_logging(log_level=logging.INFO, worker_type=None, config=None):
-    """Setup logging configuration"""
-    handlers = [logging.StreamHandler()]
-    
-    # Add file handler if worker type specified
-    if worker_type and config:
-        log_filename = os.path.join(config.resource.log_dir, f"{worker_type}.log")
-        file_handler = logging.FileHandler(log_filename, mode='a')
-        handlers.append(file_handler)
-    
+def setup_logging(worker_type, config):
     logging.basicConfig(
-        level=log_level,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        level=logging.INFO,
+        format='%(asctime)s - %(levelname)s - %(message)s',
         datefmt='%Y-%m-%d %H:%M:%S',
-        handlers=handlers
+        handlers=[logging.StreamHandler(),
+                  logging.FileHandler(os.path.join(config.resource.log_dir, f"{worker_type}.log"))],
     )
 
+
 def show_status(config):
-    print("Aldarion System Status")
-    print("=" * 60)
-    
-    model_manager = ModelManager(config)
-    data_manager = DataManager(config)
-    
-    # Best model status
-    best_model = model_manager.load_best_model()
-    if best_model:
-        print("Best model: Available")
+    models = ModelManager(config)
+    data = DataManager(config)
+    champions = models.get_champions()
+    if models.has_best_model():
+        print(f"Best model:    generation {len(champions) - 1}")
     else:
-        print("Best model: Not found")
-        print("Run: python run.py init")
-    
-    print(f"Next-generation models: {len(model_manager.get_next_generation_model_dirs())}")
-    print(f"Training data: {data_manager.get_total_datapoints()} datapoints in {len(data_manager.get_game_data_filenames())} files")
-    print(f"Project directory: {config.resource.project_dir}")
-    
-    print("\nTo start workers:")
-    print("   python run.py self     # Self-play")
-    print("   python run.py opt      # Training")  
-    print("   python run.py eval     # Evaluation")
-
-
-def initialize_system(config):
-    """Initialize the system with a random model"""
-    print("Initializing Aldarion System")
-    print("=" * 60)
-    
-    model_manager = ModelManager(config)
-    model_manager.create_initial_best_model()
-    
-    print("\nSystem initialized! Ready to start workers.")
-    show_status(config)
+        print("Best model:    none yet, run: python -m src.run init")
+    print(f"Candidates:    {len(models.get_candidates())} waiting")
+    print(f"Training data: {data.get_total_datapoints():,} positions in {len(data.get_files())} files")
+    print(f"Logs:          {config.resource.log_dir}")
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['self', 'opt', 'eval', 'status', 'init'])
+    parser = argparse.ArgumentParser(description="Aldarion chess engine")
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('init', help="create a random initial model")
+    commands.add_parser('status', help="show models and training data")
+    commands.add_parser('self', help="self-play worker")
+    commands.add_parser('opt', help="training worker")
+    commands.add_parser('eval', help="evaluation worker")
+    tournament = commands.add_parser('tournament', help="rate past champions against each other "
+                                                        "and fixed reference opponents")
+    tournament.add_argument('--champions', type=int, default=6)
+    tournament.add_argument('--games', type=int, default=100, help="games per pairing")
     args = parser.parse_args()
     config = Config()
-    
-    if args.command == 'self':     
-        setup_logging(log_level=logging.INFO, worker_type='selfplay', config=config)
-        print("Starting Self-Play Worker")
-        print("=" * 60)
+
+    if args.command == 'init':
+        ModelManager(config).create_initial_best_model()
+        show_status(config)
+    elif args.command == 'status':
+        show_status(config)
+    elif args.command == 'self':
+        from src.worker.selfplay_worker import start_selfplay_worker
+        setup_logging('selfplay', config)
         start_selfplay_worker(config)
-        
     elif args.command == 'opt':
-        setup_logging(log_level=logging.INFO, worker_type='training', config=config)
-        print("Starting Training Worker")
-        print("=" * 60)
+        from src.worker.training_worker import start_training_worker
+        setup_logging('training', config)
         start_training_worker(config)
-
-    elif args.command == 'eval': 
-        setup_logging(log_level=logging.INFO, worker_type='evaluation', config=config)
-        print("Starting Evaluation Worker")
-        print("=" * 60)
+    elif args.command == 'eval':
+        from src.worker.evaluation_worker import start_evaluation_worker
+        setup_logging('evaluation', config)
         start_evaluation_worker(config)
-
-    elif args.command == 'status': show_status(config)
-    elif args.command == 'init': initialize_system(config)
-    
-    return None
+    elif args.command == 'tournament':
+        from src.tournament import run_tournament
+        run_tournament(config, args.champions, args.games)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

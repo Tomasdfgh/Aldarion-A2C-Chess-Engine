@@ -1,132 +1,73 @@
 """
-Data Management System for Aldarion Chess Engine
-Handles rolling window of training data with FIFO removal
+Training data on disk: a rolling window of .npz files.
+
+Arrays per file, one row per position:
+    history  uint64 (n, 8, 13)     packed positions, see agent/board.py
+    state    int64  (n,)           packed side to move, castling, en passant, move number
+    indices  uint16 (n, MAX_POLICY) policy indices of the legal moves, NO_MOVE padded
+    visits   uint16 (n, MAX_POLICY) search visits of those moves
+    outcome  int8   (n,)           +1 / 0 / -1 for the player to move
 """
-import os
-import pickle
 import glob
-from datetime import datetime
 import logging
+import os
+import re
+from datetime import datetime
+
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
+MAX_POLICY = 128        # positions with more legal moves keep the 128 most visited
+NO_MOVE = 65535
+FIELDS = ('history', 'state', 'indices', 'visits', 'outcome')
+
 
 class DataManager:
-    
-    def __init__(self, config):
-        self.config = config
-        self.resource = config.resource
-        self.play_data_config = config.trainer
-        
-    def get_game_data_filenames(self):
-        """
-        Get list of all training data files, sorted by modification time
-        Returns newest files first
-        """
-        pattern = os.path.join(self.resource.play_data_dir, "play_*.pkl")
-        files = glob.glob(pattern)
-        
-        # Sort by modification time, newest first
-        files.sort(key=lambda x: os.path.getmtime(x), reverse=True)
-        
-        logger.debug(f"Found {len(files)} training data files")
-        return files
-    
-    def write_game_data_to_file(self, game_data, filename=None):
-        """
-        Write game data to a new file
-        """
-        if filename is None:
-            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S.%f")[:-3]
-            filename = self.resource.play_data_filename_tmpl % timestamp
-        
-        filepath = os.path.join(self.resource.play_data_dir, filename)
-        
-        try:
-            with open(filepath, 'wb') as f:
-                pickle.dump(game_data, f)
-            
-            logger.info(f"Saved {len(game_data)} data points to {filename}")
-            return filepath
-            
-        except Exception as e:
-            logger.error(f"Failed to save game data to {filepath}: {e}")
-            raise
-    
-    def read_game_data_from_file(self, filepath):
-        """
-        Read game data from a file
-        """
-        try:
-            with open(filepath, 'rb') as f:
-                data = pickle.load(f)
-            
-            logger.debug(f"Loaded {len(data)} games from {os.path.basename(filepath)}")
-            return data
-            
-        except Exception as e:
-            logger.error(f"Failed to load game data from {filepath}: {e}")
-            raise
-    
-    def get_total_datapoints(self):
-        """
-        Count total number of datapoints across all files
-        """
-        files = self.get_game_data_filenames()
-        total_datapoints = 0
-        
-        for filepath in files:
-            try:
-                game_data = self.read_game_data_from_file(filepath)
-                total_datapoints += len(game_data)
-            except Exception as e:
-                logger.warning(f"Skipping corrupted file {filepath}: {e}")
-                continue
-        
-        return total_datapoints
-    
-    def cycle_old_data_if_needed(self):
-        """
-        Remove oldest data files if total datapoints exceed threshold
-        Implements FIFO removal to maintain rolling window
-        """
-        max_datapoints = self.play_data_config.dataset_size
-        total_datapoints = self.get_total_datapoints()
-        files = self.get_game_data_filenames()
 
-        if len(files) <= 1:
-            return 0
-            
-        # Exclude the newest file from removal, then reversing it.
-        files = files[1:][::-1]
-        
-        removed_count = 0
-        current_datapoints = total_datapoints
-        
-        if current_datapoints > max_datapoints:
-            logger.info(f"Starting data cycling: {current_datapoints} datapoints > {max_datapoints} threshold")
-        
-        for filepath in files:
-            
-            if current_datapoints <= max_datapoints:
+    def __init__(self, config):
+        self.resource = config.resource
+        self.max_positions = config.trainer.dataset_size
+
+    def get_files(self):
+        """All data files, oldest first (file names start with a timestamp)"""
+        return sorted(glob.glob(os.path.join(self.resource.play_data_dir, "play_*.npz")))
+
+    @staticmethod
+    def count_positions(path):
+        return int(re.search(r'_n(\d+)\.npz$', path).group(1))
+
+    def get_total_datapoints(self):
+        return sum(self.count_positions(f) for f in self.get_files())
+
+    def write(self, arrays, writer_id):
+        """Write one file. It only appears under its final name once it is complete."""
+        count = len(arrays['outcome'])
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S.%f")
+        name = f"play_{timestamp}_p{writer_id:02d}_n{count}.npz"
+        path = os.path.join(self.resource.play_data_dir, name)
+        temporary = path + '.tmp'
+        with open(temporary, 'wb') as f:
+            np.savez_compressed(f, **arrays)
+        os.replace(temporary, path)
+        return path
+
+    @staticmethod
+    def read(path):
+        with np.load(path, allow_pickle=False) as data:
+            return {field: data[field] for field in FIELDS}
+
+    def remove_old_files(self):
+        """Delete the oldest files that are no longer needed to fill the window"""
+        total = self.get_total_datapoints()
+        removed = 0
+        for path in self.get_files():
+            count = self.count_positions(path)
+            if total - count < self.max_positions:
                 break
-                
-            try:
-                # Count datapoints in this file before removing
-                game_data = self.read_game_data_from_file(filepath)
-                file_datapoints = len(game_data)
-                
-                # Remove the file
-                os.remove(filepath)
-                current_datapoints -= file_datapoints
-                removed_count += 1
-                
-                logger.info(f"Removed {os.path.basename(filepath)} ({file_datapoints} datapoints)")
-                
-            except Exception as e:
-                logger.warning(f"Failed to remove {filepath}: {e}")
-                continue
-        
-        logger.info(f"Data cycling complete: removed {removed_count} files, {current_datapoints} datapoints remaining\n")
-        
-        return removed_count
+            os.remove(path)
+            total -= count
+            removed += 1
+        if removed:
+            logger.info(f"Removed {removed} old data files, {total:,} positions remain")
+        return removed
