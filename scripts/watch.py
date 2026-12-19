@@ -63,46 +63,71 @@ def clock(stamp):
     return datetime.strptime(stamp, '%Y-%m-%d %H:%M:%S').strftime('%b %d %H:%M')
 
 
+def saved_positions():
+    """Positions in the data files, whose names end in their number of positions"""
+    files = glob.glob(os.path.join(PROJECT, 'data', 'training_data', 'play_*_n*.npz'))
+    return sum(int(re.search(r'_n(\d+)\.npz$', f)[1]) for f in files)
+
+
 def selfplay_lines(log):
     reports = re.findall(TIME + r'INFO - (\d+) games \(white (\d+), black (\d+), draws (\d+)\), '
                          r'(\d+) plies.*?([\d,]+) positions/h', log, re.M)
     if not reports:
         return ['no games finished yet']
     total = sum(int(r[1]) for r in reports)
+    positions = sum(int(r[1]) * int(r[5]) for r in reports)
     _, games, _, _, draws, plies, speed = reports[-1]
-    return [f"{total:,} games   {speed} positions/h",
+    return [f"{total:,} games   about {positions:,} positions played",
+            f"{saved_positions():,} positions saved for training",
+            f"speed: {speed} positions/h",
             f"latest: {int(draws) / int(games):.0%} draws, {plies} plies per game"]
 
 
 def training_lines(log, count):
-    steps = re.findall(TIME + r'INFO - Step (\d+): .*?unseen games: ([\d.nan]+), ([\d.nan]+)\)',
+    steps = re.findall(TIME + r'INFO - Step (\d+): .*?unseen games: ([\d.nan]+), ([\d.nan]+)\)'
+                       r'(?:, guessing ([\d.nan]+))?',
                        log, re.M)
     if not steps:
-        waiting = re.findall(r'Waiting for self-play data \(([\d,]+) positions', log)
-        return ['waiting for enough games' if waiting else 'not started yet']
-    lines = [f"{'':12}  {'step':>7}  {'policy':>6}  {'value':>6}"]
+        if saved_positions() < 50000:
+            return ['waiting for 50,000 saved positions']
+        return ['enough data, first results appear soon']
+    lines = [f"{'':12}  {'step':>7}  {'policy':>6}  {'value':>6}  {'guess':>6}"]
     shown = steps[-count:]
     if steps[0] not in shown:
         shown = [steps[0]] + shown      # the first one, for comparison
-    for stamp, step, policy, value in shown:
-        lines.append(f"{clock(stamp)}  {int(step):>7,}  {float(policy):6.3f}  {float(value):6.3f}")
+    for stamp, step, policy, value, guess in shown:
+        lines.append(f"{clock(stamp)}  {int(step):>7,}  {float(policy):6.3f}  {float(value):6.3f}  {guess[:5]:>6}")
     return lines
 
 
 def evaluation_lines(log, count):
-    lines = []
+    """One block per candidate: its verdict, then each test"""
+    candidates = []
     for line in log.splitlines():
         match = re.match(TIME + r'INFO - (step_\d+\.pth) vs (?:best \((.+?)\)|older champion (\S+)): '
                          + RESULT, line)
         if match:
             stamp, name, best, older, *_, score, error = match.groups()
-            lines.append([f"{clock(stamp)}  {short(name)} vs {short(best or older)}: "
-                          f"{float(score):.0f}% ±{float(error):.0f}", ''])
-        elif lines and re.search(r'INFO - PROMOTED ', line):
-            lines[-1][1] = '  PROMOTED'
-        elif lines and re.search(r'INFO - Rejected ', line):
-            lines[-1][1] = '  rejected'
-    return [text + verdict for text, verdict in lines[-count:]] or ['no results yet']
+            score = f"{float(score):.0f}% ±{float(error):.0f}"
+            if best:
+                candidates.append({'name': name, 'verdict': 'test 2 running',
+                                   'tests': [f"test 1, champion ({short(best)}): {score}"]})
+            elif candidates:
+                candidates[-1]['tests'].append(f"test 2, older ({short(older)}): {score}")
+            if candidates:
+                candidates[-1]['time'] = stamp
+            continue
+        match = re.search(r'INFO - (?:PROMOTED \S+ to generation (\d+)|Rejected )', line)
+        if match and candidates:
+            candidates[-1]['verdict'] = f"PROMOTED to gen {match[1]}" if match[1] else 'REJECTED'
+
+    lines = []
+    for c in candidates[-count:]:
+        lines.append(f"{clock(c['time'])}  {short(c['name'])}: {c['verdict']}")
+        for i, test in enumerate(c['tests']):
+            failed = c['verdict'] == 'REJECTED' and i == len(c['tests']) - 1
+            lines.append(f"    {test}  {'failed' if failed else 'passed'}")
+    return lines or ['no results yet']
 
 
 def promotion_lines(log, count):
@@ -132,11 +157,12 @@ def render(log_dir, count):
             out.append(f"{len(errors)} errors in {name}.log, last {clock(errors[-1][0])}: "
                        f"{errors[-1][1][:60]}")
 
+    few = (count + 1) // 2      # these take several lines each
     sections = (
         ('SELF-PLAY', selfplay_lines(logs['selfplay'])),
-        ('TRAINING   loss on unseen games, should fall', training_lines(logs['training'], count)),
-        ('EVALUATION   candidate score', evaluation_lines(logs['evaluation'], count)),
-        ('PROMOTIONS   with progress checks', promotion_lines(logs['evaluation'], count)),
+        ('TRAINING   unseen games: value should be below guess', training_lines(logs['training'], count)),
+        ('EVALUATION   must pass both tests', evaluation_lines(logs['evaluation'], few)),
+        ('PROMOTIONS   with progress checks', promotion_lines(logs['evaluation'], few)),
     )
     for title, lines in sections:
         out += ['', title] + ['  ' + line for line in lines]

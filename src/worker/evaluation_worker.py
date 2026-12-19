@@ -13,6 +13,10 @@ from src.training.match import play_match
 
 logger = logging.getLogger(__name__)
 
+# Progress checks use openings that the promotion matches never use. With the same ones they
+# would replay the very games that led to the promotion.
+PROGRESS_FIRST_PAIR = 10000
+
 
 def log_match(config, player_a, player_b, result, **extra):
     """Append a match with all its games to logs/matches.jsonl"""
@@ -65,7 +69,8 @@ def check_progress(config, models):
     if len(champions) > 2 and champions[1] not in opponents:
         opponents.append(champions[1])
     for opponent in opponents:
-        result = play_match(newest, opponent, config.eval.progress_game_num, config)
+        result = play_match(newest, opponent, config.eval.progress_game_num, config,
+                            first_pair=PROGRESS_FIRST_PAIR)
         log_match(config, newest, opponent, result, progress=True)
         logger.info(f"PROGRESS {os.path.basename(newest)} vs {os.path.basename(opponent)}: "
                     f"{format_result(result)}")

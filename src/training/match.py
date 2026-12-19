@@ -157,11 +157,14 @@ def _play_games(players, game_ids, device, settings):
     return summaries
 
 
-def play_match(player_a, player_b, games, config, processes=None):
+def play_match(player_a, player_b, games, config, processes=None, first_pair=0):
     """
     Play `games` games (rounded up to full pairs) and return the result for player_a.
     If anything goes wrong in any process the whole match raises; broken games are never
     counted as draws.
+
+    Networks play deterministically, so the same players and openings give the same games
+    again. Use another `first_pair` to get new openings and therefore new games.
     """
     ev = config.eval
     settings = {'simulations': ev.simulation_num_per_move, 'c_puct': ev.c_puct,
@@ -172,7 +175,8 @@ def play_match(player_a, player_b, games, config, processes=None):
     with ProcessPoolExecutor(processes, mp_context=mp.get_context('spawn')) as pool:
         futures = []
         for p in range(processes):
-            ids = [g for pair in range(p, pairs, processes) for g in (2 * pair, 2 * pair + 1)]
+            ids = [g for pair in range(first_pair + p, first_pair + pairs, processes)
+                   for g in (2 * pair, 2 * pair + 1)]
             futures.append(pool.submit(_play_games, (player_a, player_b), ids,
                                        devices[p % len(devices)], settings))
         summaries = sorted((s for f in futures for s in f.result()), key=lambda s: s['game_id'])

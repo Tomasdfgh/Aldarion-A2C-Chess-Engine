@@ -14,7 +14,7 @@ from src.agent.model import ChessNet
 from src.agent.openings import build_opening_position
 from src.config import Config
 from src.lib.model_manager import ModelManager
-from src.training.match import summarize, _reference_move
+from src.training.match import _reference_move, play_match, summarize
 from src.training.selfplay import SelfPlayGame
 
 
@@ -213,6 +213,12 @@ class Evaluation(unittest.TestCase):
         keys = {build_opening_position(i)[0]._transposition_key() for i in range(300)}
         self.assertEqual(len(keys), 300)
         self.assertEqual(build_opening_position(250)[0].fen(), build_opening_position(250)[0].fen())
+
+    def test_first_pair_selects_new_openings(self):
+        config = Config(tempfile.mkdtemp())
+        runs = [play_match('random', 'material', 4, config, 2, first_pair=p) for p in (0, 500)]
+        self.assertEqual([g['game_id'] for g in runs[0]['game_list']], [0, 1, 2, 3])
+        self.assertEqual([g['game_id'] for g in runs[1]['game_list']], [1000, 1001, 1002, 1003])
 
     def test_equal_players_are_rarely_promoted(self):
         rng = random.Random(0)

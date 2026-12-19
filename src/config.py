@@ -35,10 +35,13 @@ class TrainerConfig:
 
         self.min_data_size_to_learn = 50000
         self.dataset_size = 1500000         # positions kept on disk and in memory
-        self.min_window = 200000            # the window grows from here ...
+        self.min_window = 1000000           # the window grows from here ...
         self.window_fraction = 0.5          # ... to this share of all positions ever played
-        self.samples_per_position = 4.0     # how often each new position is trained on
-        self.steps_per_candidate = 500
+        # How often each new position is trained on. All positions of a game share one result,
+        # so higher values make the value head memorize games: at 1.0 it was already worse on
+        # held-out games than guessing the average, with no gain for the policy.
+        self.samples_per_position = 0.25
+        self.steps_per_candidate = 250
 
 
 class SelfPlayConfig:

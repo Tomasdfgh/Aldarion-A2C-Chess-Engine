@@ -126,6 +126,7 @@ class Trainer:
         self.buffer = ReplayBuffer(self.tr.dataset_size)
         self.loaded = set()
         self.losses = []
+        self.unseen_losses = []     # per file, measured before training on it
 
     def load_new_data(self):
         """Read new files into the buffer and return how many unseen positions they had"""
@@ -158,9 +159,10 @@ class Trainer:
         """Loss on games the network was not trained on yet, to notice overfitting"""
         batch = {field: array[:4096] for field, array in data.items()}
         policy, value = compute_loss(self.average, batch, self.device)
-        self.unseen_loss = (policy.item(), value.item())
-
-    unseen_loss = (float('nan'), float('nan'))
+        # What always guessing the average result would score. The value head is only useful
+        # if it does better than this.
+        guess = float(np.var(batch['outcome'].astype(np.float64)))
+        self.unseen_losses.append((policy.item(), value.item(), guess))
 
     def train_step(self):
         self.net.train()
@@ -194,7 +196,8 @@ class Trainer:
         policy, value = torch.stack(self.losses).mean(dim=0).tolist()
         if not np.isfinite(policy + value):
             raise FloatingPointError(f"Training diverged: policy loss {policy}, value loss {value}")
-        self.losses = []
+        unseen = np.mean(self.unseen_losses or [[float('nan')] * 3], axis=0)
+        self.losses, self.unseen_losses = [], []
         path = self.models.save_candidate(self.average.state_dict(), self.step)
         atomic_save({
             'net': self.net.state_dict(), 'average': self.average.state_dict(),
@@ -203,7 +206,7 @@ class Trainer:
             'last_file': self.last_file,
         }, self.config.resource.trainer_state_path)
         logger.info(f"Step {self.step}: policy loss {policy:.4f}, value loss {value:.4f} "
-                    f"(unseen games: {self.unseen_loss[0]:.4f}, {self.unseen_loss[1]:.4f}), "
+                    f"(unseen games: {unseen[0]:.4f}, {unseen[1]:.4f}), guessing {unseen[2]:.4f}, "
                     f"{self.positions_seen:,} positions seen. Saved {os.path.basename(path)}")
 
 
