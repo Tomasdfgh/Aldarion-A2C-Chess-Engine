@@ -10,7 +10,7 @@
 
 ## Introduction
 
-Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the probability of winning from the current state. Additionally, it employs Monte Carlo Tree Search (MCTS) to predict the best possible moves after running 200 simulations for each move. This document explains how to set it up, train it and check that it is improving. Board encoding, the policy layout and the search are documented at the top of `src/agent/board.py` and `src/agent/mcts.py`.
+Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the expected result from the current state, from -1 (loss) to +1 (win). Additionally, it employs Monte Carlo Tree Search (MCTS) to find the best move: with 200 simulations per move in self-play, 100 in evaluation games and as many as the clock allows on Lichess. This document explains how to set it up, train it and check that it is improving. Board encoding, the policy layout and the search are documented at the top of `src/agent/board.py` and `src/agent/mcts.py`.
 
 ## Setup Instruction
 
@@ -69,7 +69,8 @@ Run `scripts/get_stockfish.sh` once to download Stockfish. Its level is `progres
 `src/config.py`; raise it once the score nears 80%. The rating is approximate, because Stockfish
 gets a fixed small search per move and the network only 100 simulations.
 
-For a full rating list of past champions and the fixed opponents:
+For a full rating list of past champions and two simple fixed opponents, one that plays random
+moves and one that only counts material:
 
 ```bash
 python -m src.run tournament --champions 6 --games 100
@@ -97,9 +98,10 @@ read -rs LICHESS_BOT_TOKEN && export LICHESS_BOT_TOKEN
 curl -d '' https://lichess.org/api/bot/account/upgrade -H "Authorization: Bearer $LICHESS_BOT_TOKEN"
 ```
 
-`scripts/start_lichess.sh` starts the bot and Ctrl+C stops it. The generation, time controls and
-challenges to other bots are set in `lichess/config.yml`. It plays on the CPU, which is as fast as
-a GPU that is busy with training.
+`scripts/start_lichess.sh` starts the bot and Ctrl+C stops it. Every game uses the latest champion,
+and when idle the bot challenges other bots to casual games. Both can be changed in
+`lichess/config.yml`, like the time controls. It plays on the CPU, which is as fast as a GPU that
+is busy with training.
 
 ## Other commands
 
@@ -112,6 +114,7 @@ python -m unittest discover tests    # run the tests
 
 A residual network with 10 blocks of 128 filters, a convolutional policy head with 8x8x73
 outputs and a value head. The input is 119 planes: the last 8 positions from the perspective
-of the player to move, plus castling rights, en passant, color and move number.
+of the player to move, each with its repetition count and 50-move counter, plus castling rights,
+en passant, color and move number.
 
 This project is still in development.
