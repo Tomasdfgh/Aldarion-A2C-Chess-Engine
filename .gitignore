@@ -19,3 +19,6 @@ data/training_data/
 # Log files
 logs/
 *.log
+
+# Downloaded by scripts/get_stockfish.sh
+engines/

@@ -10,7 +10,7 @@
 
 ## Introduction
 
-Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the probability of winning from the current state. Additionally, it employs Monte Carlo Tree Search (MCTS) to predict the best possible moves after running 300 simulations following each move. This document provides insights into how the board is captured, the policy vector structure and its utilization for move selection, MCTS traversal, training procedures, and a comprehensive overview of the model's architecture.
+Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the probability of winning from the current state. Additionally, it employs Monte Carlo Tree Search (MCTS) to predict the best possible moves after running 200 simulations for each move. This document explains how to set it up, train it and check that it is improving. Board encoding, the policy layout and the search are documented at the top of `src/agent/board.py` and `src/agent/mcts.py`.
 
 ## Setup Instruction
 
@@ -30,49 +30,64 @@ conda activate aldarion
 python -c "import torch; import chess; print('PyTorch version:', torch.__version__); print('CUDA available:', torch.cuda.is_available())"
 ```
 
-## Training System Commands
+## Training
 
-### Initialize the System
-
-```bash
-python -m src.run init
-```
-
-Initialize the system with a random model to bootstrap the training process. This creates the initial best model required for self-play and training.
-
-### Check System Status
+Run everything from the project directory with the `aldarion` environment active.
 
 ```bash
-python -m src.run status
+scripts/start_training.sh     # start or resume all workers in a tmux session
+scripts/watch.py              # live view of the run (Ctrl+C is safe)
+scripts/stop_training.sh      # stop all workers
 ```
 
-Display the current system status including best model availability, number of candidate models, training data statistics, and system directories.
+Three workers run at the same time and share files under `data/`:
 
-### Start Training Workers
+| Worker | Command | What it does |
+|---|---|---|
+| Self-play | `python -m src.run self` | Plays games with the best model on all GPUs and saves the positions |
+| Training | `python -m src.run opt` | Trains on a window of recent positions and saves a candidate every 250 steps |
+| Evaluation | `python -m src.run eval` | Tests the newest candidate and promotes it if it is clearly better |
 
-The training system consists of three parallel workers that work together:
+`python -m src.run init` creates the random first model and `python -m src.run status` shows
+the models and the amount of data. All settings are in `src/config.py`.
 
-#### Start Self-Play Worker
+### When is a candidate promoted?
+
+1. It plays 400 games against the best model: 200 different openings, each with both colors.
+   Its score has to be above 50% by 1.645 standard errors, which an equally strong candidate
+   achieves about 5% of the time.
+2. It must score above 50% in 200 games against a random older champion.
+
+### Is it really improving?
+
+Promotions alone do not prove progress. After each one the new champion therefore plays fresh
+games against Stockfish limited to about 1320 Elo, the champion from 5 generations
+earlier and the first trained champion. These are the `PROGRESS` lines in `logs/evaluation.log`.
+Scores that stay around 50% against older generations mean the promotions are noise.
+
+Run `scripts/get_stockfish.sh` once to download Stockfish. Its level is `progress_opponent` in
+`src/config.py`; raise it once the score nears 80%. The rating is approximate, because Stockfish
+gets a fixed small search per move and the network only 100 simulations.
+
+For a full rating list of past champions and the fixed opponents:
+
 ```bash
-python -m src.run self
+python -m src.run tournament --champions 6 --games 100
 ```
 
-Generates training data by playing games using the current best model. Runs continuously and saves game data for training.
+Every match is recorded game by game in `logs/matches.jsonl`.
 
-#### Start Training Worker
+## Other commands
+
 ```bash
-python -m src.run opt
+python -m src.view_game              # watch the best model play itself
+python -m unittest discover tests    # run the tests
 ```
 
-Trains new models using the latest self-play data. Automatically limits candidate pool to 20 models and waits for evaluation when pool is full.
+## Model
 
-#### Start Evaluation Worker
-```bash
-python -m src.run eval
-```
-
-Evaluates candidate models against the current best model. Promotes superior models and archives evaluated candidates in FIFO order.
-
-The system automatically coordinates between workers: self-play generates data, training creates new models, and evaluation determines which models become the new best model.
+A residual network with 10 blocks of 128 filters, a convolutional policy head with 8x8x73
+outputs and a value head. The input is 119 planes: the last 8 positions from the perspective
+of the player to move, plus castling rights, en passant, color and move number.
 
 This project is still in development.

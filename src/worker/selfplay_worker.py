@@ -1,143 +1,90 @@
-#!/usr/bin/env python3
 """
-Self-Play Worker for Aldarion Chess Engine
-Continuous worker that generates training data using the latest best model
+Self-play worker: keeps a set of self-play processes running and reports on them.
 """
-
-import os
-import sys
-import time
 import logging
-from datetime import datetime
 import multiprocessing as mp
-import torch
+import queue
+import time
+from collections import Counter
 
-# Import Aldarion modules
-from src.lib.model_manager import ModelManager
 from src.lib.data_manager import DataManager
-from src.training.parallel_utils import run_parallel_task_execution
-from src.training.parallel_workers import selfplay_worker_process
+from src.lib.model_manager import ModelManager
+from src.training.match import available_devices
+from src.training.selfplay import selfplay_process
 
 logger = logging.getLogger(__name__)
 
+REPORT_SECONDS = 120
+
 
 def start_selfplay_worker(config):
-    """
-    Start the continuous self-play worker
-    """
-    mp.set_start_method('spawn', force=True)
-    
     model_manager = ModelManager(config)
     data_manager = DataManager(config)
-    sp_config = config.selfplay
-    
-    logger.info("Starting self-play worker")
-    logger.info(f"Self-play configuration:")
-    logger.info(f"Games per batch: {sp_config.games_per_batch}")
-    logger.info(f"Simulations per move: {sp_config.simulation_num_per_move}")
-    logger.info(f"Max processes: {sp_config.max_processes}")
-    logger.info(f"Temperature decay: {sp_config.tau_decay_rate}")
-    logger.info(f"C-PUCT: {sp_config.c_puct}\n")
-    
-    generation_count = 0
-    
+    sp = config.selfplay
+    if not model_manager.has_best_model():
+        model_manager.create_initial_best_model()
+
+    devices = available_devices()
+    context = mp.get_context('spawn')
+    stats_queue = context.Queue()
+
+    def launch(process_id):
+        process = context.Process(target=selfplay_process, daemon=True, args=(
+            process_id, devices[process_id % len(devices)], config, stats_queue))
+        process.start()
+        return process
+
+    logger.info(f"Starting {sp.processes} processes with {sp.games_per_process} games each on "
+                f"{', '.join(devices)}, {sp.simulation_num_per_move} simulations per move")
+    processes = [launch(i) for i in range(sp.processes)]
+    failures = 0
+    total_games = 0
+    results, reasons, positions, evaluations = Counter(), Counter(), 0, 0
+    last_report = time.time()
+
     try:
         while True:
-            generation_count += 1
-            logger.info(f"Starting self-play generation #{generation_count}")
-            
-            # Load the current best model
-            best_model = model_manager.load_best_model()
-            if best_model is None:
-                logger.info("No best model available, creating initial model")
-                best_model = model_manager.create_initial_best_model()
-            
-            # Save current model temporarily for workers to load
-            temp_model_path = os.path.join(config.resource.model_dir, "best", "temp_selfplay_model.pth")
-            torch.save(best_model.state_dict(), temp_model_path)
-            
-            # Generate self-play data
-            start_time = time.time()
-            training_data, process_stats = generate_selfplay_batch(
-                model_path=temp_model_path,
-                config=config
-            )
-            generation_time = time.time() - start_time
-            
-            # Clean up temporary model
-            if os.path.exists(temp_model_path):
-                os.remove(temp_model_path)
-            
-            if not training_data:
-                logger.warning("No training data generated, retrying")
-                time.sleep(10)
+            try:
+                message = stats_queue.get(timeout=5)
+                if message[0] == 'game':
+                    _, (result, reason), plies = message
+                    results[result] += 1
+                    reasons[reason] += 1
+                    positions += plies
+                    failures = 0
+                else:
+                    evaluations += message[1]
+            except queue.Empty:
+                pass
+
+            elapsed = time.time() - last_report
+            if elapsed < REPORT_SECONDS:
                 continue
-            
-            # Save training data using DataManager
-            saved_file = data_manager.write_game_data_to_file(training_data)
-            
-            # Log generation summary
-            total_games = sum(stats.get('tasks_completed', 0) for stats in process_stats)
-            total_examples = len(training_data)
-            
-            # Calculate game outcome statistics
-            white_wins = 0
-            black_wins = 0
-            draws = 0
-            
-            for stats in process_stats:
-                game_outcomes = stats.get('game_outcomes', {})
-                white_wins += game_outcomes.get('white_wins', 0)
-                black_wins += game_outcomes.get('black_wins', 0)
-                draws += game_outcomes.get('draws', 0)
-            
-            draw_rate = (draws / total_games * 100) if total_games > 0 else 0
-            
-            logger.info(f"Generation #{generation_count} complete:")
-            logger.info(f"Games played: {total_games}")
-            logger.info(f"Training examples: {total_examples:,}")
-            logger.info(f"Game outcomes: W{white_wins} B{black_wins} D{draws} (draw rate: {draw_rate:.1f}%)")
-            logger.info(f"Time: {generation_time:.1f}s ({generation_time/60:.1f}m)")
-            logger.info(f"Data saved: {os.path.basename(saved_file)}")
-            
-            data_manager.cycle_old_data_if_needed()
-            time.sleep(2)
-            
+
+            for i, process in enumerate(processes):
+                if not process.is_alive():
+                    failures += 1
+                    logger.error(f"Process {i} died with exit code {process.exitcode}, restarting it")
+                    processes[i] = launch(i)
+            if failures > 3 * sp.processes:
+                raise RuntimeError("Self-play processes keep dying without finishing a game")
+
+            games = sum(results.values())
+            total_games += games
+            speed = f"{evaluations / elapsed:,.0f} evaluations/s"
+            if games:
+                logger.info(
+                    f"{games} games (white {results[1]}, black {results[-1]}, draws {results[0]}), "
+                    f"{positions / games:.0f} plies on average, "
+                    f"{positions / elapsed * 3600:,.0f} positions/h, {speed}, "
+                    f"{total_games:,} games in total. Endings: {dict(reasons.most_common())}")
+            else:
+                logger.info(f"No games finished yet, {speed}")
+            data_manager.remove_old_files()
+            results, reasons, positions, evaluations = Counter(), Counter(), 0, 0
+            last_report = time.time()
     except KeyboardInterrupt:
         logger.info("Self-play worker stopped by user")
-        return True
-    except Exception as e:
-        logger.error(f"Self-play worker failed: {e}")
-        logger.exception("Self-play worker error details")
-        return False
-
-
-def generate_selfplay_batch(model_path, config):
-    """
-    Generate a batch of self-play games
-    """
-    sp_config = config.selfplay
-    
-    task_config = {
-        'total_tasks': sp_config.games_per_batch,
-        'num_simulations': sp_config.simulation_num_per_move,
-        'temperature': 1.0,  # Start with high temperature
-        'c_puct': sp_config.c_puct,
-        'model_path': model_path,
-        'tau_decay_rate': sp_config.tau_decay_rate,
-        'noise_eps': sp_config.noise_eps,
-        'dirichlet_alpha': sp_config.dirichlet_alpha,
-        'max_game_length': sp_config.max_game_length,
-        'seed': int(time.time()) % 10000  # Dynamic seed
-    }
-    
-    # Calculate CPU utilization based on max_processes
-    total_cpus = mp.cpu_count()
-    cpu_utilization = min(0.9, sp_config.max_processes / total_cpus)
-    training_data, process_statistics = run_parallel_task_execution(
-        task_config=task_config,
-        worker_function=selfplay_worker_process,
-        cpu_utilization=cpu_utilization
-    )
-    
-    return training_data, process_statistics
+    finally:
+        for process in processes:
+            process.terminate()

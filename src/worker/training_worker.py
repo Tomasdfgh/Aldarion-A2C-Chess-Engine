@@ -1,308 +1,236 @@
-#!/usr/bin/env python3
 """
-Training Worker for Aldarion Chess Engine
-Continuous worker that trains models on the latest training data
-"""
+Training worker: keeps training one network on the latest self-play games and regularly
+saves a candidate for the evaluation worker.
 
-import os
-import sys
-import time
+Training continues from its own latest weights whether or not a candidate is promoted.
+Improvements too small for the evaluation to detect therefore add up instead of being
+thrown away with every rejection.
+"""
 import logging
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
-import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader
-import pickle
-import chess
-from datetime import datetime
-import numpy as np
-import random
-import multiprocessing as mp
+import os
+import time
 
-# Import Aldarion modules
-from src.lib.model_manager import ModelManager
-from src.lib.data_manager import DataManager
-from src.agent import model as md
-from src.agent import board as br
-from ..config import Config
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from src.agent.board import decode_planes
+from src.agent.model import network_from_state_dict
+from src.lib.data_manager import FIELDS, MAX_POLICY, NO_MOVE, DataManager
+from src.lib.model_manager import ModelManager, atomic_save
 
 logger = logging.getLogger(__name__)
 
 
-class ChessTrainingDataset(Dataset):
-    """PyTorch Dataset for chess training data"""
-    
-    def __init__(self, data_files):
-        self.training_data = []
-        
-        for data_file in data_files:
-            if not os.path.exists(data_file):
-                logger.warning(f"Training data file not found: {data_file}")
-                continue
+class ReplayBuffer:
+    """Ring buffer holding the most recent positions in memory"""
 
-            try:
-                with open(data_file, 'rb') as f:
-                    data = pickle.load(f)
-                self.training_data.extend(data)
-                logger.debug(f"Loaded {len(data)} examples from {os.path.basename(data_file)}")
-            except Exception as e:
-                logger.error(f"Error loading {data_file}: {e}")
-                continue
-    
-    def __len__(self):
-        return len(self.training_data)
-    
-    def __getitem__(self, idx):
-        board_fen, history_fens, move_probs, game_outcome = self.training_data[idx]
-        
-        # Reconstruct game history
-        game_history = []
-        for fen in history_fens:
-            game_history.append(chess.Board(fen))
-        
-        current_board = chess.Board(board_fen)
-        board_tensor = br.board_to_full_alphazero_input(current_board, game_history)
+    def __init__(self, capacity):
+        self.capacity = capacity
+        self.arrays = {
+            'history': np.empty((capacity, 8, 13), dtype=np.uint64),
+            'state': np.empty(capacity, dtype=np.int64),
+            'indices': np.empty((capacity, MAX_POLICY), dtype=np.uint16),
+            'visits': np.empty((capacity, MAX_POLICY), dtype=np.uint16),
+            'outcome': np.empty(capacity, dtype=np.int8),
+        }
+        self.size = 0
+        self.next = 0
 
-        # Convert move probabilities to policy vector
-        policy_vector = torch.zeros((8, 8, 73), dtype=torch.float32)
-        for move, prob in move_probs.items():
-            try:
-                r, c, pl = br.uci_to_policy_index(str(move), current_board.turn)
-                policy_vector[r, c, pl] = float(prob)
-            except:
-                continue
-        policy_vector = policy_vector.reshape(-1)
-        
-        # Normalize policy
-        s = policy_vector.sum()
-        if s > 0:
-            policy_vector /= s
-        
-        # Create legal move mask
-        legal_mask = br.create_legal_move_mask(chess.Board(board_fen)).flatten()
-        if not legal_mask.any():
-            return None
-            
-        value_target = torch.tensor([game_outcome], dtype=torch.float32)
-        
-        return board_tensor.float(), policy_vector, legal_mask, value_target
+    def add(self, data):
+        count = len(data['outcome'])
+        slots = (self.next + np.arange(count)) % self.capacity
+        for field in FIELDS:
+            self.arrays[field][slots] = data[field]
+        self.next = (self.next + count) % self.capacity
+        self.size = min(self.size + count, self.capacity)
+
+    def sample(self, rng, batch_size, window):
+        """Uniform sample of the latest `window` positions"""
+        age = rng.integers(1, min(window, self.size) + 1, batch_size)
+        rows = (self.next - age) % self.capacity
+        return {field: array[rows] for field, array in self.arrays.items()}
 
 
-def collate_fn(batch):
-    """Custom collate function to handle None items"""
-    batch = [item for item in batch if item is not None]
-    if len(batch) == 0:
-        return torch.empty(0), torch.empty(0), torch.empty(0), torch.empty(0)
-    
-    return torch.utils.data.dataloader.default_collate(batch)
+def to_device(batch, device):
+    tensors = []
+    for field in FIELDS:
+        array = batch[field]
+        if array.dtype == np.uint64:
+            array = array.view(np.int64)
+        elif array.dtype == np.uint16:
+            array = array.astype(np.int32)
+        tensor = torch.from_numpy(np.ascontiguousarray(array))
+        if device.type == 'cuda':
+            tensor = tensor.pin_memory()
+        tensors.append(tensor.to(device, non_blocking=True))
+    return tensors
 
 
-def compute_loss(model_output, targets, legal_masks, loss_weights):
+def compute_loss(net, batch, device):
     """
-    Compute AlphaZero loss with proper legal move masking
-    
-    Args:
-        model_output: (policy_logits, value_pred)
-        targets: (target_policy, target_value)
-        legal_masks: Legal move masks
-        loss_weights: [policy_weight, value_weight]
+    AlphaZero loss: cross-entropy between the search visits and the policy over the legal
+    moves, and mean squared error between the game result and the value.
     """
-    policy_logits, value_pred = model_output
-    target_policy, target_value = targets
-    
-    # Mask illegal moves
-    masked_logits = policy_logits.clone()
-    masked_logits[~legal_masks.bool()] = -1000.0
-    log_probs = F.log_softmax(masked_logits, dim=1)
-    
-    # Normalize target policy
-    target_sum = target_policy.sum(dim=1, keepdim=True)
-    normalized_target = target_policy / (target_sum + 1e-8)
-    
-    # Policy loss: cross-entropy
-    policy_loss = -(normalized_target * log_probs).sum(dim=1).mean()
-    
-    # Value loss: MSE
-    value_loss = nn.MSELoss()(value_pred.squeeze(), target_value.squeeze())
-    
-    # Weighted total loss
-    total_loss = loss_weights[0] * policy_loss + loss_weights[1] * value_loss
-    
-    return {
-        'total_loss': total_loss,
-        'policy_loss': policy_loss,
-        'value_loss': value_loss
-    }
+    history, state, indices, visits, outcome = to_device(batch, device)
+    planes = decode_planes(history, state).to(memory_format=torch.channels_last)
+    with torch.autocast(device.type, dtype=torch.bfloat16):
+        logits, value = net(planes)
+
+    illegal = indices == NO_MOVE
+    logits = logits.float().gather(1, indices.long().masked_fill(illegal, 0))
+    log_probs = logits.masked_fill(illegal, -1e9).log_softmax(dim=1)
+    target = visits.float() / visits.sum(dim=1, keepdim=True)
+    policy_loss = -(target * log_probs).sum(dim=1).mean()
+    value_loss = F.mse_loss(value.float().squeeze(1), outcome.float())
+    return policy_loss, value_loss
 
 
-def train_epoch(model, dataloader, optimizer, device, loss_weights):
-    """Train model for one epoch"""
-    model.train()
-    
-    total_loss = 0.0
-    total_policy_loss = 0.0
-    total_value_loss = 0.0
-    num_batches = 0
-    
-    for batch_idx, (board_tensors, target_policies, legal_masks, target_values) in enumerate(dataloader):
-        if len(board_tensors) == 0:
-            continue
-            
-        board_tensors = board_tensors.to(device)
-        target_policies = target_policies.to(device)
-        legal_masks = legal_masks.to(device)
-        target_values = target_values.to(device)
-        
-        optimizer.zero_grad()
-        policy_logits, value_pred = model(board_tensors)
-        
-        losses = compute_loss(
-            (policy_logits, value_pred), 
-            (target_policies, target_values),
-            legal_masks,
-            loss_weights
-        )
-        
-        losses['total_loss'].backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 10)
-        optimizer.step()
-        
-        total_loss += losses['total_loss'].item()
-        total_policy_loss += losses['policy_loss'].item()
-        total_value_loss += losses['value_loss'].item()
-        num_batches += 1
-        
-        if batch_idx % 100 == 0:
-            logger.debug(f"Batch {batch_idx}/{len(dataloader)}: "
-                        f"Loss={losses['total_loss'].item():.4f}")
-    
-    return {
-        'avg_total_loss': total_loss / num_batches if num_batches > 0 else 0,
-        'avg_policy_loss': total_policy_loss / num_batches if num_batches > 0 else 0,
-        'avg_value_loss': total_value_loss / num_batches if num_batches > 0 else 0
-    }
+class Trainer:
+
+    def __init__(self, config):
+        self.config = config
+        self.tr = config.trainer
+        self.models = ModelManager(config)
+        self.data = DataManager(config)
+        self.device = torch.device(self.tr.device if torch.cuda.is_available() else 'cpu')
+        self.rng = np.random.default_rng()
+
+        self.step = 0
+        self.positions_seen = 0     # ever, including those that left the buffer
+        self.budget = 0.0           # training steps that the received data allows
+        self.last_file = ''
+        saved = None
+        if os.path.exists(self.config.resource.trainer_state_path):
+            saved = torch.load(self.config.resource.trainer_state_path, map_location='cpu',
+                               weights_only=True)
+            self.net = network_from_state_dict(saved['net'])
+            self.average = network_from_state_dict(saved['average'])
+            self.step = saved['step']
+            self.positions_seen = saved['positions_seen']
+            self.budget = saved['budget']
+            self.last_file = saved['last_file']
+            logger.info(f"Resuming at step {self.step}")
+        else:
+            self.net = self.models.load_best_model()
+            self.average = self.models.load_best_model()
+
+        self.net = self.net.to(self.device, memory_format=torch.channels_last)
+        self.average = self.average.to(self.device, memory_format=torch.channels_last).eval()
+        self.optimizer = torch.optim.SGD(self.net.parameters(), lr=self.tr.lr, nesterov=True,
+                                         momentum=self.tr.momentum,
+                                         weight_decay=self.tr.weight_decay)
+        if saved:
+            self.optimizer.load_state_dict(saved['optimizer'])
+
+        self.buffer = ReplayBuffer(self.tr.dataset_size)
+        self.loaded = set()
+        self.losses = []
+        self.unseen_losses = []     # per file, measured before training on it
+
+    def load_new_data(self):
+        """Read new files into the buffer and return how many unseen positions they had"""
+        files = self.data.get_files()
+        self.loaded &= set(files)
+        unseen, sample = 0, None
+        for path in files:
+            if path in self.loaded:
+                continue
+            try:
+                data = self.data.read(path)
+            except FileNotFoundError:       # removed by the self-play worker meanwhile
+                continue
+            self.buffer.add(data)
+            self.loaded.add(path)
+            if os.path.basename(path) > self.last_file:
+                self.last_file = os.path.basename(path)
+            elif self.positions_seen:
+                continue                    # already counted before a restart
+            unseen += len(data['outcome'])
+            sample = data
+        self.positions_seen += unseen
+        self.budget += unseen * self.tr.samples_per_position / self.tr.batch_size
+        if sample is not None and self.step:
+            self.validate(sample)
+        return unseen
+
+    @torch.no_grad()
+    def validate(self, data):
+        """Loss on games the network was not trained on yet, to notice overfitting"""
+        batch = {field: array[:4096] for field, array in data.items()}
+        policy, value = compute_loss(self.average, batch, self.device)
+        # What always guessing the average result would score. The value head is only useful
+        # if it does better than this.
+        guess = float(np.var(batch['outcome'].astype(np.float64)))
+        self.unseen_losses.append((policy.item(), value.item(), guess))
+
+    def train_step(self):
+        self.net.train()
+        for group in self.optimizer.param_groups:
+            group['lr'] = self.tr.lr * min(1.0, (self.step + 1) / self.tr.warmup_steps)
+        window = max(self.tr.min_window, int(self.positions_seen * self.tr.window_fraction))
+        batch = self.buffer.sample(self.rng, self.tr.batch_size, window)
+        policy_loss, value_loss = compute_loss(self.net, batch, self.device)
+        loss = self.tr.loss_weights[0] * policy_loss + self.tr.loss_weights[1] * value_loss
+        self.optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(self.net.parameters(), 10)
+        self.optimizer.step()
+        self.step += 1
+        self.budget -= 1
+        self.losses.append(torch.stack([policy_loss.detach(), value_loss.detach()]))
+        self.update_average()
+
+    @torch.no_grad()
+    def update_average(self):
+        decay = min(self.tr.ema_decay, self.step / (self.step + 10))
+        for average, current in zip(self.average.state_dict().values(),
+                                    self.net.state_dict().values()):
+            if average.dtype.is_floating_point:
+                average.lerp_(current, 1 - decay)
+            else:
+                average.copy_(current)
+
+    def save(self):
+        """Save a candidate and everything needed to resume"""
+        policy, value = torch.stack(self.losses).mean(dim=0).tolist()
+        if not np.isfinite(policy + value):
+            raise FloatingPointError(f"Training diverged: policy loss {policy}, value loss {value}")
+        unseen = np.mean(self.unseen_losses or [[float('nan')] * 3], axis=0)
+        self.losses, self.unseen_losses = [], []
+        path = self.models.save_candidate(self.average.state_dict(), self.step)
+        atomic_save({
+            'net': self.net.state_dict(), 'average': self.average.state_dict(),
+            'optimizer': self.optimizer.state_dict(), 'step': self.step,
+            'positions_seen': self.positions_seen, 'budget': self.budget,
+            'last_file': self.last_file,
+        }, self.config.resource.trainer_state_path)
+        logger.info(f"Step {self.step}: policy loss {policy:.4f}, value loss {value:.4f} "
+                    f"(unseen games: {unseen[0]:.4f}, {unseen[1]:.4f}), guessing {unseen[2]:.4f}, "
+                    f"{self.positions_seen:,} positions seen. Saved {os.path.basename(path)}")
 
 
 def start_training_worker(config):
-    """
-    Start the continuous training worker
-    """
-    mp.set_start_method('spawn', force=True)
-    
-    logger.info("Starting training worker")
-    
-    model_manager = ModelManager(config)
-    data_manager = DataManager(config)
-    
-    # Training configuration
-    tr_config = config.trainer
-    logger.info(f"Training configuration:")
-    logger.info(f"Batch size: {tr_config.batch_size}")
-    logger.info(f"Dataset size: {tr_config.dataset_size}")
-    logger.info(f"Loss weights: {tr_config.loss_weights}")
-    logger.info(f"Load data steps: {tr_config.load_data_steps}")
-    
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    logger.info(f"Using device: {device}\n")
-    
-    step_count = tr_config.start_total_steps
-    dataloader = None
-    
+    models = ModelManager(config)
+    while not models.has_best_model():
+        logger.info("Waiting for an initial best model")
+        time.sleep(10)
+
+    trainer = Trainer(config)
+    logger.info(f"Training on {trainer.device} with batch size {config.trainer.batch_size}")
+    last_wait_message = 0
     try:
         while True:
-            # Check if we have enough training data
-            total_datapoints = data_manager.get_total_datapoints()
-            if total_datapoints < tr_config.min_data_size_to_learn:
-                time.sleep(30)
+            trainer.load_new_data()
+            if trainer.buffer.size < config.trainer.min_data_size_to_learn or trainer.budget < 20:
+                if time.time() - last_wait_message > 600:
+                    last_wait_message = time.time()
+                    logger.info(f"Waiting for self-play data ({trainer.buffer.size:,} positions loaded)")
+                time.sleep(5)
                 continue
-            
-            # Check candidate pool size (limit configurable)
-            candidate_models = model_manager.get_next_generation_model_dirs()
-            if len(candidate_models) >= tr_config.max_candidate_pool_size:
-                time.sleep(30)
-                continue
-
-            #Check if there are any training data
-            training_files = data_manager.get_game_data_filenames()
-            if not training_files:
-                time.sleep(30)
-                continue
-            
-            step_count += 1
-            
-            # Load training data every N steps or if no dataloader exists
-            if step_count % tr_config.load_data_steps == 1 or dataloader is None:
-                
-                logger.info(f"Starting training step #{step_count}")
-                logger.info(f"Loading training data from {len(training_files)} files")
-                dataset = ChessTrainingDataset(training_files)
-                
-                if len(dataset) == 0:
-                    logger.debug("No training examples loaded, waiting...")
-                    time.sleep(30)
-                    step_count -= 1
-                    continue
-                
-                dataloader = DataLoader(
-                    dataset,
-                    batch_size = tr_config.batch_size,
-                    shuffle = True,
-                    num_workers = 4,
-                    pin_memory = True if device.type == 'cuda' else False,
-                    collate_fn = collate_fn,
-                    drop_last = True
-                )
-                
-                logger.info(f"Loaded {len(dataset):,} training examples")
-            
-            # Skip training if no dataloader available
-            if dataloader is None:
-                step_count -= 1
-                time.sleep(30)
-                continue
-            
-            # Load current best model
-            model = model_manager.load_best_model()
-            if model is None:
-                step_count -= 1
-                time.sleep(30)
-                continue
-            
-            model = model.to(device)
-            
-            # Setup optimizer
-            optimizer = optim.SGD(
-                model.parameters(),
-                lr= config.trainer.lr,
-                momentum= config.trainer.momentum,
-                weight_decay= config.trainer.weight_decay
-            )
-            
-            # Train for one epoch
-            start_time = time.time()
-            metrics = train_epoch(model, dataloader, optimizer, device, tr_config.loss_weights)
-            training_time = time.time() - start_time
-            
-            # Save as next-generation model
-            model_id = f"step_{step_count:06d}"
-            model_dir = model_manager.save_next_generation_model(model, model_id)
-            
-            logger.info(f"Training step #{step_count} complete:")
-            logger.info(f"Total loss: {metrics['avg_total_loss']:.4f}")
-            logger.info(f"Policy loss: {metrics['avg_policy_loss']:.4f}")
-            logger.info(f"Value loss: {metrics['avg_value_loss']:.4f}")
-            logger.info(f"Training examples: {len(dataset):,}")
-            logger.info(f"Training time: {training_time:.1f}s")
-            logger.info(f"Model saved: {os.path.basename(model_dir)}\n")
-            
-            # Brief pause before next training step
-            time.sleep(10)
-            
+            for _ in range(min(100, int(trainer.budget))):
+                trainer.train_step()
+                if trainer.step % config.trainer.steps_per_candidate == 0:
+                    trainer.save()
     except KeyboardInterrupt:
         logger.info("Training worker stopped by user")
-        return True
-    except Exception as e:
-        logger.error(f"Training worker failed: {e}")
-        logger.exception("Training worker error details")
-        return False
