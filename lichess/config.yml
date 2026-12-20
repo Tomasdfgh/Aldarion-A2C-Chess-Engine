@@ -43,12 +43,15 @@ challenge:
   max_simultaneous_games_per_user: 1
 
 matchmaking:
-  allow_matchmaking: false      # true: challenge other bots when idle
+  allow_matchmaking: true       # challenge other bots when idle
   # Lichess allows 100 games per day against other bots, so do not go far below 15 minutes.
   challenge_timeout: 15
   challenge_variant: "standard"
   challenge_initial_time: [180, 300]
   challenge_increment: [2, 3]
-  opponent_rating_difference: 300
+  # Fixed limits, because a new bot starts at a rating of 3000 and casual games do not change it.
+  # With rated games, opponent_rating_difference: 300 works once the rating has settled.
+  opponent_min_rating: 1000
+  opponent_max_rating: 1800
   challenge_mode: "casual"
   challenge_filter: "fine"      # do not ask again for what a bot has declined
