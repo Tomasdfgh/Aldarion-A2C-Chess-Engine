@@ -1,0 +1,20 @@
+# Keeps the Lichess bot running. Installed by scripts/install_lichess_service.sh, which fills
+# in the project directory.
+[Unit]
+Description=Aldarion on Lichess
+# Keep trying for as long as it takes, for example while the network is down after a reboot
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=@PROJECT@
+EnvironmentFile=%h/.config/aldarion/lichess.env
+ExecStart=@PROJECT@/scripts/start_lichess.sh
+# Not "on-failure": lichess-bot also exits with status 0 when it quits because of an error
+Restart=always
+RestartSec=60
+# The same as Ctrl+C
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
