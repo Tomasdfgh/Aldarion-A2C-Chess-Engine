@@ -32,10 +32,10 @@ challenge:
   variants:
     - standard
   time_controls:
-    - blitz
-    - rapid
+    - blitz                     # rapid has a rating of its own
   modes:
-    - casual                    # add "rated" once everything is stable
+    - rated
+    - casual
   min_base: 180
   max_base: 900
   min_increment: 0
@@ -49,9 +49,9 @@ matchmaking:
   challenge_variant: "standard"
   challenge_initial_time: [180, 300]
   challenge_increment: [2, 3]
-  # Fixed limits, because a new bot starts at a rating of 3000 and casual games do not change it.
-  # With rated games, opponent_rating_difference: 300 works once the rating has settled.
+  # Fixed limits, because a new bot starts at a rating of 3000. Once the rating has settled,
+  # opponent_rating_difference: 300 can replace them.
   opponent_min_rating: 1000
   opponent_max_rating: 1800
-  challenge_mode: "casual"
+  challenge_mode: "rated"
   challenge_filter: "fine"      # do not ask again for what a bot has declined
