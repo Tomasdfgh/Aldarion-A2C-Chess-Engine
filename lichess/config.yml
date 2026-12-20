@@ -1,0 +1,54 @@
+# Settings for lichess-bot, used by scripts/start_lichess.sh. Every option is explained in
+# config.yml.default of https://github.com/lichess-bot-devs/lichess-bot
+#
+# Never write the token here. It comes from the environment variable LICHESS_BOT_TOKEN.
+token: ""
+url: "https://lichess.org/"
+
+engine:
+  dir: "./scripts"              # relative to the project directory
+  name: "uci.sh"
+  protocol: "uci"
+  # Every game starts with the latest champion. For a fixed one, so that the rating means
+  # something, add:
+  # engine_options:
+  #   gen: 36
+  ponder: false                 # the engine cannot search while the opponent thinks
+  draw_or_resign:
+    resign_enabled: false
+    offer_draw_enabled: true
+    offer_draw_score: 0
+    offer_draw_moves: 10
+    offer_draw_pieces: 10
+
+move_overhead: 1000             # ms per move for the connection
+abort_time: 30
+quit_after_all_games_finish: false
+
+challenge:
+  concurrency: 1                # games at the same time
+  accept_bot: true
+  only_bot: false
+  variants:
+    - standard
+  time_controls:
+    - blitz
+    - rapid
+  modes:
+    - casual                    # add "rated" once everything is stable
+  min_base: 180
+  max_base: 900
+  min_increment: 0
+  max_increment: 10
+  max_simultaneous_games_per_user: 1
+
+matchmaking:
+  allow_matchmaking: false      # true: challenge other bots when idle
+  # Lichess allows 100 games per day against other bots, so do not go far below 15 minutes.
+  challenge_timeout: 15
+  challenge_variant: "standard"
+  challenge_initial_time: [180, 300]
+  challenge_increment: [2, 3]
+  opponent_rating_difference: 300
+  challenge_mode: "casual"
+  challenge_filter: "fine"      # do not ask again for what a bot has declined
