@@ -103,6 +103,19 @@ and when idle the bot challenges other bots to casual games. Both can be changed
 `lichess/config.yml`, like the time controls. It plays on the CPU, which is as fast as a GPU that
 is busy with training.
 
+To start it at boot and restart it after a crash, run this once instead. It stores the token in
+`~/.config/aldarion/lichess.env`, readable only by you:
+
+```bash
+scripts/install_lichess_service.sh
+systemctl --user restart aldarion-lichess    # after changing lichess/config.yml
+systemctl --user stop aldarion-lichess       # until the next boot
+systemctl --user disable aldarion-lichess    # no longer start at boot
+tail -f logs/lichess.log                     # what it is doing
+```
+
+Training is not a service and is always started by hand.
+
 ## Other commands
 
 ```bash
