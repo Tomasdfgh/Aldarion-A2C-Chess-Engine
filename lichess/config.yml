@@ -9,8 +9,10 @@ engine:
   dir: "./scripts"              # relative to the project directory
   name: "uci.sh"
   protocol: "uci"
-  engine_options:
-    gen: 36                     # a fixed champion, so that the rating means something
+  # Every game starts with the latest champion. For a fixed one, so that the rating means
+  # something, add:
+  # engine_options:
+  #   gen: 36
   ponder: false                 # the engine cannot search while the opponent thinks
   draw_or_resign:
     resign_enabled: false
