@@ -58,16 +58,14 @@ def evaluate_candidate(config, models, candidate):
 def check_progress(config, models):
     """
     Measure the new champion with fresh games that had no influence on its promotion:
-    against the fixed reference opponent (Stockfish), the champion 5 generations back and the first
-    trained one. If promotions were only noise, these scores would stay around 50%.
+    against the fixed reference opponent (Stockfish) and the champion 5 generations back. If
+    promotions were only noise, the score against the older champion would stay around 50%.
     """
     champions = models.get_champions()
     newest = champions[-1]
     opponents = [config.eval.progress_opponent]
     if len(champions) > 6:
         opponents.append(champions[-6])
-    if len(champions) > 2 and champions[1] not in opponents:
-        opponents.append(champions[1])
     for opponent in opponents:
         result = play_match(newest, opponent, config.eval.progress_game_num, config,
                             first_pair=PROGRESS_FIRST_PAIR)
