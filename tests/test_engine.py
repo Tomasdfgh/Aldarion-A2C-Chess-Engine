@@ -1,4 +1,5 @@
 """Run with: python -m unittest discover tests"""
+import os
 import random
 import tempfile
 import unittest
@@ -14,7 +15,7 @@ from src.agent.model import ChessNet
 from src.agent.openings import build_opening_position
 from src.config import Config
 from src.lib.model_manager import ModelManager
-from src.training.match import _reference_move, play_match, summarize
+from src.training.match import STOCKFISH_PATH, _reference_move, play_match, summarize
 from src.training.selfplay import SelfPlayGame
 
 
@@ -228,6 +229,13 @@ class Evaluation(unittest.TestCase):
             result = summarize(games)
             promoted += result['score'] - 1.645 * result['error'] > 0.5
         self.assertLess(promoted / 2000, 0.07)
+
+    @unittest.skipUnless(os.path.exists(STOCKFISH_PATH), "Stockfish is not installed")
+    def test_stockfish_plays_full_games(self):
+        config = Config(tempfile.mkdtemp())
+        result = play_match('stockfish-1320', 'random', 8, config, 2)
+        self.assertEqual(len({g['game_id'] for g in result['game_list']}), 8)
+        self.assertGreater(result['score'], 0.8)
 
     def test_material_player_takes_a_free_queen(self):
         board = chess.Board("4k3/8/8/3q4/4P3/8/8/4K3 w - - 0 1")

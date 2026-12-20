@@ -92,6 +92,6 @@ unseen games next to the score for guessing; the value loss has to stay below it
 ## Next
 
 1. Keep checking that new champions score clearly above 50% against the one 5 generations earlier
-   and that the score against `material` rises. If either stalls, look at the number of
+   and that the score against Stockfish rises. If either stalls, look at the number of
    simulations and the learning rate.
 2. The learning rate is constant. Lower it when progress levels off.

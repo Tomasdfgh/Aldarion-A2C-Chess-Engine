@@ -141,7 +141,7 @@ def promotion_lines(log, count):
         if match and lines:
             lines[-1] += f"\n    vs {short(match[3].rstrip(':'))}: {float(match[7]):.0f}% ±{float(match[8]):.0f}"
     total = len(lines)
-    return [f"{total} so far"] + '\n'.join(lines[-count:]).splitlines() if lines else ['none yet']
+    return [f"{total} promotions so far"] + '\n'.join(lines[-count:]).splitlines() if lines else ['none yet']
 
 
 def render(log_dir, count):
@@ -162,7 +162,7 @@ def render(log_dir, count):
         ('SELF-PLAY', selfplay_lines(logs['selfplay'])),
         ('TRAINING   unseen games: value should be below guess', training_lines(logs['training'], count)),
         ('EVALUATION   must pass both tests', evaluation_lines(logs['evaluation'], few)),
-        ('PROMOTIONS   with progress checks', promotion_lines(logs['evaluation'], few)),
+        ('PROGRESS CHECKS', promotion_lines(logs['evaluation'], few)),
     )
     for title, lines in sections:
         out += ['', title] + ['  ' + line for line in lines]

@@ -4,14 +4,17 @@ Matches between two players, spread over several processes.
 A player is the path of a weight file or the name of a fixed reference opponent:
     random    plays random legal moves
     material  looks 2 plies ahead plus captures, and only counts material
+    stockfish-1320   Stockfish limited to about this Elo, from 1320 to 3190
 The reference opponents never change, so scores against them show absolute progress.
 """
 import math
 import multiprocessing as mp
+import os
 import random
 from concurrent.futures import ProcessPoolExecutor
 
 import chess
+import chess.engine
 import torch
 
 from src.agent.evaluator import Evaluator
@@ -79,6 +82,29 @@ def _reference_move(name, board, rng):
 
 REFERENCES = ('random', 'material')
 
+STOCKFISH_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), 'engines', 'stockfish')
+# A fixed number of nodes instead of a time, so its strength does not depend on how busy the
+# CPU is. Stockfish's Elo scale was made for slower games, so the rating is approximate.
+STOCKFISH_NODES = 10000
+
+
+def is_stockfish(player):
+    return player.startswith('stockfish-')
+
+
+def is_network(player):
+    return player not in REFERENCES and not is_stockfish(player)
+
+
+def start_stockfish(player):
+    if not os.path.exists(STOCKFISH_PATH):
+        raise FileNotFoundError("Stockfish is missing. Run: scripts/get_stockfish.sh")
+    engine = chess.engine.SimpleEngine.popen_uci(STOCKFISH_PATH, timeout=60)
+    engine.configure({'Threads': 1, 'Hash': 16, 'UCI_LimitStrength': True,
+                      'UCI_Elo': int(player.split('-')[1])})
+    return engine
+
 
 # ----------------------------------------------------------------------------
 # Games
@@ -87,13 +113,15 @@ REFERENCES = ('random', 'material')
 class MatchGame:
     """Game 2k and 2k + 1 share an opening; player 0 is white in the even one."""
 
-    def __init__(self, game_id, players, settings):
+    def __init__(self, game_id, players, settings, engines=None):
         self.game_id = game_id
         self.settings = settings
         self.white = game_id % 2            # which player has white
         board, self.opening = build_opening_position(game_id // 2)
         self.rng = random.Random(game_id)
         self.players = players
+        self.engines = engines or {}
+        self.board = board.copy()           # with all moves, so Stockfish sees repetitions
         self.plies = len(board.move_stack)
         # Each network searches its own tree
         self.trees = [SearchTree(board, c_puct=settings['c_puct'],
@@ -107,14 +135,19 @@ class MatchGame:
             board = self.trees[0].root.board
             mover = self.white if board.turn else 1 - self.white
             tree = self.trees[mover]
-            if self.players[mover] in REFERENCES:
-                move = _reference_move(self.players[mover], board, self.rng)
+            player = self.players[mover]
+            if is_stockfish(player):
+                move = self.engines[player].play(
+                    self.board, chess.engine.Limit(nodes=STOCKFISH_NODES)).move
+            elif player in REFERENCES:
+                move = _reference_move(player, board, self.rng)
             elif tree.next_leaf(self.target) is not None:
                 return mover
             else:
                 move = tree.root.moves[tree.choose_move()]
             for t in self.trees:
                 t.advance(move)
+            self.board.push(move)
             self.plies += 1
             self.target = self.trees[1 - mover].simulation_target(self.settings['simulations'])
             self.outcome = describe_result(self.trees[0].root, self.plies,
@@ -137,8 +170,20 @@ class MatchGame:
 def _play_games(players, game_ids, device, settings):
     """Play all the given games at once in this process"""
     torch.set_num_threads(1)
-    evaluators = {p: Evaluator(p, device) for p in set(players) if p not in REFERENCES}
-    games = [MatchGame(i, players, settings) for i in game_ids]
+    evaluators = {p: Evaluator(p, device) for p in set(players) if is_network(p)}
+    engines = {}
+    try:
+        for player in set(players):
+            if is_stockfish(player):
+                engines[player] = start_stockfish(player)
+        games = [MatchGame(i, players, settings, engines) for i in game_ids]
+        return _play_to_the_end(games, players, evaluators)
+    finally:
+        for engine in engines.values():
+            engine.close()
+
+
+def _play_to_the_end(games, players, evaluators):
     summaries = []
     while games:
         waiting = [[], []]

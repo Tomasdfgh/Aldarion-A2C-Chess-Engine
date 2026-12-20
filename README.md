@@ -61,9 +61,13 @@ the models and the amount of data. All settings are in `src/config.py`.
 ### Is it really improving?
 
 Promotions alone do not prove progress. After each one the new champion therefore plays fresh
-games against a fixed opponent that only counts material, the champion from 5 generations
+games against Stockfish limited to about 1320 Elo, the champion from 5 generations
 earlier and the first trained champion. These are the `PROGRESS` lines in `logs/evaluation.log`.
 Scores that stay around 50% against older generations mean the promotions are noise.
+
+Run `scripts/get_stockfish.sh` once to download Stockfish. Its level is `progress_opponent` in
+`src/config.py`; raise it once the score nears 80%. The rating is approximate, because Stockfish
+gets a fixed small search per move and the network only 100 simulations.
 
 For a full rating list of past champions and the fixed opponents:
 
