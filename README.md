@@ -77,6 +77,32 @@ python -m src.run tournament --champions 6 --games 100
 
 Every match is recorded game by game in `logs/matches.jsonl`.
 
+## Playing on Lichess
+
+`scripts/uci.sh` runs Aldarion as a UCI engine (`--gen 36` for a fixed champion), which also
+works in chess programs. On Lichess it plays through
+[lichess-bot](https://github.com/lichess-bot-devs/lichess-bot), which needs its own environment
+and is expected next to this project:
+
+```bash
+git clone https://github.com/lichess-bot-devs/lichess-bot.git ../lichess-bot
+conda create -n lichess-bot python=3.11
+~/miniconda3/envs/lichess-bot/bin/python -m pip install -r ../lichess-bot/requirements.txt
+```
+
+Create a token with only the `bot:play` permission on https://lichess.org/account/oauth/token.
+It is a password: keep it out of the project. Then, once:
+
+```bash
+read -rs LICHESS_BOT_TOKEN && export LICHESS_BOT_TOKEN
+# Irreversible, and only possible if the account has never played a game
+curl -d '' https://lichess.org/api/bot/account/upgrade -H "Authorization: Bearer $LICHESS_BOT_TOKEN"
+```
+
+`scripts/start_lichess.sh` starts the bot and Ctrl+C stops it. The generation, time controls and
+challenges to other bots are set in `lichess/config.yml`. It plays on the CPU, which is as fast as
+a GPU that is busy with training.
+
 ## Other commands
 
 ```bash
