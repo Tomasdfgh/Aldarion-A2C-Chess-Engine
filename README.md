@@ -22,7 +22,7 @@ Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm
 ### Create and activate the Environment
 ```bash
 conda env create -f environment.yml
-conda activate aldarion
+conda activate aldarion311
 ```
 
 ### Verify if GPUs are detectable
@@ -32,7 +32,7 @@ python -c "import torch; import chess; print('PyTorch version:', torch.__version
 
 ## Training
 
-Run everything from the project directory with the `aldarion` environment active.
+Run everything from the project directory with the `aldarion311` environment active.
 
 ```bash
 scripts/start_training.sh     # start or resume all workers in a tmux session
@@ -81,13 +81,11 @@ Every match is recorded game by game in `logs/matches.jsonl`.
 
 `scripts/uci.sh` runs Aldarion as a UCI engine (`--gen 36` for a fixed champion), which also
 works in chess programs. On Lichess it plays through
-[lichess-bot](https://github.com/lichess-bot-devs/lichess-bot), which needs its own environment
-and is expected next to this project:
+[lichess-bot](https://github.com/lichess-bot-devs/lichess-bot), which runs in
+the same environment and is expected next to this project:
 
 ```bash
 git clone https://github.com/lichess-bot-devs/lichess-bot.git ../lichess-bot
-conda create -n lichess-bot python=3.11
-~/miniconda3/envs/lichess-bot/bin/python -m pip install -r ../lichess-bot/requirements.txt
 ```
 
 Create a token with only the `bot:play` permission on https://lichess.org/account/oauth/token.
