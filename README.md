@@ -99,7 +99,7 @@ curl -d '' https://lichess.org/api/bot/account/upgrade -H "Authorization: Bearer
 ```
 
 `scripts/start_lichess.sh` starts the bot and Ctrl+C stops it. Every game uses the latest champion,
-and when idle the bot challenges other bots to casual games. Both can be changed in
+and when idle the bot challenges other bots to rated blitz games. Both can be changed in
 `lichess/config.yml`, like the time controls. It plays on the CPU, which is as fast as a GPU that
 is busy with training.
 
