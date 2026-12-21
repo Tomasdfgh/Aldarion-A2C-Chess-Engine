@@ -80,7 +80,7 @@ def start_selfplay_worker(config):
                     f"{total_games:,} games in total. Endings: {dict(reasons.most_common())}")
             else:
                 logger.info(f"No games finished yet, {speed}")
-            data_manager.remove_old_files()
+            data_manager.archive_old_files()
             results, reasons, positions, evaluations = Counter(), Counter(), 0, 0
             last_report = time.time()
     except KeyboardInterrupt:

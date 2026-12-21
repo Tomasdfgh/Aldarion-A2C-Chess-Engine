@@ -13,6 +13,7 @@ evaluation_results/*
 # Model weights and training data
 data/models/
 data/training_data/
+data/training_archive/
 *.pkl
 *.json
 
