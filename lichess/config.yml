@@ -32,20 +32,22 @@ challenge:
   variants:
     - standard
   time_controls:
-    - blitz                     # rapid has a rating of its own
+    - bullet                    # each of them has a rating of its own
+    - blitz
+    - rapid
+    - classical
   modes:
     - rated
     - casual
-  min_base: 180
-  max_base: 900
+  min_base: 120                 # with less, slow connections cost games on time
+  max_base: 1800
   min_increment: 0
-  max_increment: 10
+  max_increment: 20
   max_simultaneous_games_per_user: 1
 
 matchmaking:
   allow_matchmaking: true       # challenge other bots when idle
-  # Minutes to wait after a game. With about 8 minutes per game, 5 is enough to reach the 100
-  # games per day that Lichess allows against other bots.
+  # Minutes to wait after a game. Lichess allows 100 games per day against other bots.
   challenge_timeout: 5
   challenge_variant: "standard"
   challenge_initial_time: [180, 300]
@@ -55,3 +57,25 @@ matchmaking:
   opponent_rating_difference: 300
   challenge_mode: "rated"
   challenge_filter: "fine"      # do not ask again for what a bot has declined
+  # The settings above are for blitz. Every challenge picks blitz or one of these at random.
+  # They have fixed limits because the bot starts at 3000 in each. Once a rating has settled,
+  # remove the three opponent_ lines of that time control to follow it.
+  overrides:
+    bullet:
+      challenge_initial_time: [120]
+      challenge_increment: [1]
+      opponent_rating_difference:
+      opponent_min_rating: 1000
+      opponent_max_rating: 1800
+    rapid:
+      challenge_initial_time: [600]
+      challenge_increment: [0, 5]
+      opponent_rating_difference:
+      opponent_min_rating: 1000
+      opponent_max_rating: 1800
+    classical:
+      challenge_initial_time: [1500]
+      challenge_increment: [0]
+      opponent_rating_difference:
+      opponent_min_rating: 1000
+      opponent_max_rating: 1800
