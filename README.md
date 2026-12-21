@@ -103,9 +103,9 @@ curl -d '' https://lichess.org/api/bot/account/upgrade -H "Authorization: Bearer
 ```
 
 `scripts/start_lichess.sh` starts the bot and Ctrl+C stops it. Every game uses the latest champion,
-and when idle the bot challenges other bots to rated blitz games. Both can be changed in
-`lichess/config.yml`, like the time controls. It plays on the CPU, which is as fast as a GPU that
-is busy with training.
+and when idle the bot challenges other bots to rated bullet, blitz, rapid and classical games. Both
+can be changed in `lichess/config.yml`, like the time controls. It plays on the CPU, which is as
+fast as a GPU that is busy with training.
 
 To start it at boot and restart it after a crash, run this once instead. It stores the token in
 `~/.config/aldarion/lichess.env`, readable only by you:
