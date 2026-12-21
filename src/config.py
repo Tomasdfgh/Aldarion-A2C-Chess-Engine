@@ -77,7 +77,7 @@ class EvaluateConfig:
         self.regression_game_num = 200
         self.progress_game_num = 200        # per opponent, after every promotion
         # Fixed opponent for the progress checks. Raise the Elo once the score nears 80%.
-        self.progress_opponent = 'stockfish-1320'
+        self.progress_opponent = 'stockfish-1600'
         self.max_archives = 10
 
 

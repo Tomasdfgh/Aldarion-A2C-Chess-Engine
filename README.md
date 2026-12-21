@@ -65,7 +65,7 @@ give a new network, for example a bigger one, more games to start from.
 ### Is it really improving?
 
 Promotions alone do not prove progress. After each one the new champion therefore plays fresh
-games against Stockfish limited to about 1320 Elo and the champion from 5 generations
+games against Stockfish limited to about 1600 Elo and the champion from 5 generations
 earlier. These are the `PROGRESS` lines in `logs/evaluation.log`.
 Scores that stay around 50% against older generations mean the promotions are noise.
 
