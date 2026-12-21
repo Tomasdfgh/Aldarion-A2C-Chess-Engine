@@ -44,9 +44,9 @@ challenge:
 
 matchmaking:
   allow_matchmaking: true       # challenge other bots when idle
-  # Minutes to wait after a game. With about 8 minutes per game, 10 gives around 75 games per
-  # day. Lichess allows 100 per day against other bots.
-  challenge_timeout: 10
+  # Minutes to wait after a game. With about 8 minutes per game, 5 is enough to reach the 100
+  # games per day that Lichess allows against other bots.
+  challenge_timeout: 5
   challenge_variant: "standard"
   challenge_initial_time: [180, 300]
   challenge_increment: [2, 3]
