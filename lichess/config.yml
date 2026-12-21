@@ -53,30 +53,19 @@ matchmaking:
   challenge_variant: "standard"
   challenge_initial_time: [180, 300]
   challenge_increment: [2, 3]
-  # Follows the bot's own rating. A new bot starts at 3000, so give it fixed limits
-  # (opponent_min_rating and opponent_max_rating) until its rating has settled.
+  # Follows the bot's own rating in each time control. New ratings start at 3000, so the first
+  # opponents in a time control are far too strong until its rating has come down.
   opponent_rating_difference: 300
   challenge_mode: "rated"
   challenge_filter: "fine"      # do not ask again for what a bot has declined
   # The settings above are for blitz. Every challenge picks blitz or one of these at random.
-  # They have fixed limits because the bot starts at 3000 in each. Once a rating has settled,
-  # remove the three opponent_ lines of that time control to follow it.
   overrides:
     bullet:
       challenge_initial_time: [120]
       challenge_increment: [1]
-      opponent_rating_difference:
-      opponent_min_rating: 1000
-      opponent_max_rating: 1800
     rapid:
       challenge_initial_time: [600]
       challenge_increment: [0, 5]
-      opponent_rating_difference:
-      opponent_min_rating: 1000
-      opponent_max_rating: 1800
     classical:
       challenge_initial_time: [1500]
       challenge_increment: [0]
-      opponent_rating_difference:
-      opponent_min_rating: 1000
-      opponent_max_rating: 1800
