@@ -58,8 +58,8 @@ matchmaking:
   challenge_mode: "rated"
   challenge_filter: "fine"      # do not ask again for what a bot has declined
   # The settings above are for blitz. Every challenge picks blitz or one of these at random.
-  # New ratings start at 3000, where every opponent is far too strong. Fixed limits bring them
-  # down in a few games. Once a rating has settled, remove its three opponent_ lines.
+  # New ratings start at 3000, so they need a few days of losses to come down. Fixed limits
+  # below that rating do not help: wins against much weaker bots do not move it.
   overrides:
     bullet:
       challenge_initial_time: [120]
@@ -67,12 +67,6 @@ matchmaking:
     rapid:
       challenge_initial_time: [600]
       challenge_increment: [0, 5]
-      opponent_rating_difference:
-      opponent_min_rating: 1000
-      opponent_max_rating: 1800
     classical:
       challenge_initial_time: [1500]
       challenge_increment: [0]
-      opponent_rating_difference:
-      opponent_min_rating: 1000
-      opponent_max_rating: 1800
