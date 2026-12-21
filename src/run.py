@@ -31,6 +31,7 @@ def show_status(config):
         print("Best model:    none yet, run: python -m src.run init")
     print(f"Candidates:    {len(models.get_candidates())} waiting")
     print(f"Training data: {data.get_total_datapoints():,} positions in {len(data.get_files())} files")
+    print(f"Archive:       {data.get_archived_datapoints():,} older positions")
     print(f"Logs:          {config.resource.log_dir}")
 
 

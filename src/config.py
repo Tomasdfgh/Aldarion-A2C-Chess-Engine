@@ -35,6 +35,7 @@ class TrainerConfig:
 
         self.min_data_size_to_learn = 50000
         self.dataset_size = 1500000         # positions kept on disk and in memory
+        self.archive_size = 100000000       # older positions kept on disk only, about 6 GB
         self.min_window = 1000000           # the window grows from here ...
         self.window_fraction = 0.5          # ... to this share of all positions ever played
         # How often each new position is trained on. All positions of a game share one result,
@@ -95,10 +96,11 @@ class ResourceConfig:
         self.archive_dir = os.path.join(self.model_dir, "archive")
         self.trainer_state_path = os.path.join(self.model_dir, "trainer_state.pth")
         self.play_data_dir = os.path.join(data_dir, "training_data")
+        self.play_archive_dir = os.path.join(data_dir, "training_archive")
         self.log_dir = os.path.join(self.project_dir, "logs") if data_dir.startswith(
             self.project_dir) else os.path.join(data_dir, "logs")
         self.match_log_path = os.path.join(self.log_dir, "matches.jsonl")
 
         for path in (self.best_dir, self.champion_dir, self.candidate_dir, self.archive_dir,
-                     self.play_data_dir, self.log_dir):
+                     self.play_data_dir, self.play_archive_dir, self.log_dir):
             os.makedirs(path, exist_ok=True)
