@@ -26,7 +26,7 @@ abort_time: 30
 quit_after_all_games_finish: false
 
 challenge:
-  concurrency: 1                # games at the same time
+  concurrency: 2                # games at the same time, each uses one CPU thread
   accept_bot: true
   only_bot: false
   variants:
@@ -47,6 +47,7 @@ challenge:
 
 matchmaking:
   allow_matchmaking: true       # challenge other bots when idle
+  allow_during_games: true      # and during a game, at most every 10 minutes
   # Minutes to wait after a game. Lichess allows 100 games per day against other bots.
   challenge_timeout: 5
   challenge_variant: "standard"
