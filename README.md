@@ -5,7 +5,7 @@
 
 
 <p align="center">
-  <img src="https://github.com/Tomasdfgh/Aldarion-A2C-Chess-Engine/assets/86145397/44381ed4-ac65-4c96-8513-901336e4223c" alt="Aldarion Chess Engine" width="300">
+  <img src="assets/logo.png" alt="Aldarion Chess Engine" width="300">
 </p>
 
 ## Introduction
