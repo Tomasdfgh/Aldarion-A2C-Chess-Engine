@@ -52,7 +52,7 @@ Three workers run at the same time and share files under `data/`:
 the models and the amount of data. All settings are in `src/config.py`.
 
 Positions that leave the training window (`data/training_data/`) move to `data/training_archive/`,
-which keeps the latest 50 million, about 3 GB. Training does not read the archive. It is there to
+which keeps the latest 100 million, about 6 GB. Training does not read the archive. It is there to
 give a new network, for example a bigger one, more games to start from.
 
 ### When is a candidate promoted?

@@ -38,7 +38,7 @@ class TrainerConfig:
         # only 1.5 million (45 minutes) the network stopped improving: a fresh one trained on 24
         # million saved positions beat the champion by about 150 Elo.
         self.dataset_size = 24000000
-        self.archive_size = 50000000        # older positions kept on disk only, about 3 GB
+        self.archive_size = 100000000       # older positions kept on disk only, about 6 GB
         self.min_window = 1000000           # the window grows from here ...
         self.window_fraction = 0.5          # ... to this share of all positions ever played
         # How often each new position is trained on. All positions of a game share one result,
