@@ -45,7 +45,7 @@ Three workers run at the same time and share files under `data/`:
 | Worker | Command | What it does |
 |---|---|---|
 | Self-play | `python -m src.run self` | Plays games with the best model on all GPUs and saves the positions |
-| Training | `python -m src.run opt` | Trains on a window of recent positions and saves a candidate every 250 steps |
+| Training | `python -m src.run opt` | Trains on a window of recent positions and saves a candidate every 2000 steps |
 | Evaluation | `python -m src.run eval` | Tests the newest candidate and promotes it if it is clearly better |
 
 `python -m src.run init` creates the random first model and `python -m src.run status` shows

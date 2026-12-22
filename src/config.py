@@ -34,15 +34,19 @@ class TrainerConfig:
         self.ema_decay = 0.995              # candidates are a running average of the weights
 
         self.min_data_size_to_learn = 50000
-        self.dataset_size = 1500000         # positions kept on disk and in memory
+        # Positions kept on disk and in memory, about 12 hours of self-play and 32 GB of RAM. With
+        # only 1.5 million (45 minutes) the network stopped improving: a fresh one trained on 24
+        # million saved positions beat the champion by about 150 Elo.
+        self.dataset_size = 24000000
         self.archive_size = 50000000        # older positions kept on disk only, about 3 GB
         self.min_window = 1000000           # the window grows from here ...
         self.window_fraction = 0.5          # ... to this share of all positions ever played
         # How often each new position is trained on. All positions of a game share one result,
-        # so higher values make the value head memorize games: at 1.0 it was already worse on
-        # held-out games than guessing the average, with no gain for the policy.
-        self.samples_per_position = 0.25
-        self.steps_per_candidate = 250
+        # so with a small window higher values make the value head memorize games (at 1.0 with
+        # 1.5 million positions it did worse than guessing the average). With 24 million, the
+        # test networks trained on each position 2 to 6 times without that problem.
+        self.samples_per_position = 2.0
+        self.steps_per_candidate = 2000      # about every 30 minutes
 
 
 class SelfPlayConfig:
