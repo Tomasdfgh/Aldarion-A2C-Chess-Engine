@@ -26,7 +26,8 @@ class TrainerConfig:
     def __init__(self):
         self.device = 'cuda:0'
         self.batch_size = 1024
-        self.lr = 0.02
+        # 0.02 until step 122000, when the loss had been flat for about 10 hours
+        self.lr = 0.002
         self.warmup_steps = 300
         self.momentum = 0.9
         self.weight_decay = 1e-4
@@ -81,7 +82,7 @@ class EvaluateConfig:
         self.regression_game_num = 200
         self.progress_game_num = 200        # per opponent, after every promotion
         # Fixed opponent for the progress checks. Raise the Elo once the score nears 80%.
-        self.progress_opponent = 'stockfish-1600'
+        self.progress_opponent = 'stockfish-2000'
         self.max_archives = 10
 
 
