@@ -62,6 +62,14 @@ class UciTest(unittest.TestCase):
         self.position('startpos moves f2f3 e7e5 g2g4 d8h4')
         self.assertIsNone(self.engine.search(nodes=20))
 
+    def test_batched_engine_searches_exactly_the_nodes_asked_for(self):
+        engine = uci.Engine(self.weights, batch_size=16)
+        engine.set_position(uci.parse_position('fen 6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1'.split()))
+        self.assertEqual(engine.search(nodes=400), chess.Move.from_uci('a1a8'))
+        self.assertEqual(engine.tree.root.visits, 400)
+        engine.set_position(uci.parse_position('startpos moves e2e4'.split()))
+        self.assertIn(engine.search(seconds=0.0), engine.board.legal_moves)
+
     def test_searches_even_without_time(self):
         self.engine.search(seconds=0.0)
         self.assertGreaterEqual(self.engine.tree.root.visits, uci.MIN_SIMULATIONS)

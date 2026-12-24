@@ -3,6 +3,7 @@ UCI interface, so that Aldarion can play in chess programs and on Lichess:
 
     scripts/uci.sh                  # the latest champion
     scripts/uci.sh --gen 36         # always the same one
+    scripts/uci.sh --device cuda:1 --batch 32   # many leaves per network call (virtual loss)
 
 The search runs in its own thread, so "stop" and "quit" work at any time. Only UCI messages
 are written to stdout, everything else goes to stderr.
@@ -49,9 +50,10 @@ def centipawns(value):
 
 class Engine:
 
-    def __init__(self, weight_path, device='cpu'):
+    def __init__(self, weight_path, device='cpu', batch_size=1):
         config = Config().eval
         self.evaluator = Evaluator(weight_path, device)
+        self.batch_size = batch_size
         self.search_settings = {'c_puct': config.c_puct, 'fpu_reduction': config.fpu_reduction}
         self.stop = threading.Event()
         self.new_game()
@@ -91,8 +93,11 @@ class Engine:
         target = first + new
         enough = first + min(MIN_SIMULATIONS, new)
         reported = started
-        while self.tree.next_leaf(target) is not None:
-            self.evaluator.collect(self.evaluator.submit([self.tree]))
+        while True:
+            leaves = self.tree.next_leaves(target, self.batch_size)
+            if not leaves:
+                break
+            self.evaluator.collect(self.evaluator.submit(leaves))
             now = time.monotonic()
             if root.visits >= enough and (
                     self.stop.is_set() or seconds is not None and now - started >= seconds):
@@ -150,8 +155,9 @@ def parse_go(words, turn, overhead):
 
 class Uci:
 
-    def __init__(self, name, weight_path, device):
+    def __init__(self, name, weight_path, device, batch_size=1):
         self.name, self.weight_path, self.device = name, weight_path, device
+        self.batch_size = batch_size
         self.overhead = 0.1
         self.engine = None
         self.thread = None
@@ -204,7 +210,7 @@ class Uci:
 
     def load(self):
         if self.engine is None:
-            self.engine = Engine(self.weight_path, self.device)
+            self.engine = Engine(self.weight_path, self.device, self.batch_size)
         return self.engine
 
     def think(self, limits):
@@ -228,7 +234,9 @@ def main():
     parser = argparse.ArgumentParser(description="Aldarion as a UCI engine")
     parser.add_argument('--gen', type=int, help="play this generation instead of the latest")
     parser.add_argument('--device', default='cpu',
-                        help="the CPU is as fast as a GPU that is busy with training")
+                        help="with --batch 1 the CPU is as fast as a GPU that is busy with training")
+    parser.add_argument('--batch', type=int, default=1,
+                        help="leaves per network call, with a virtual loss when above 1")
     args = parser.parse_args()
 
     champions = ModelManager(Config()).get_champions()
@@ -236,7 +244,8 @@ def main():
     if not 0 <= generation < len(champions):
         raise SystemExit("That champion does not exist (yet).")
     torch.set_num_threads(1)
-    Uci(f"gen {generation}", champions[generation], args.device).run(sys.stdin)
+    Uci(f"gen {generation}", champions[generation], args.device,
+        max(1, args.batch)).run(sys.stdin)
 
 
 if __name__ == "__main__":

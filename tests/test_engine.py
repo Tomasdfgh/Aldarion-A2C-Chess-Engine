@@ -26,6 +26,33 @@ def search(tree, simulations, value=0.0):
         tree.apply_evaluation(np.full(count, 1 / count, dtype=np.float32), value)
 
 
+def fake_evaluation(node):
+    """Priors and value that differ between positions but are always the same for one"""
+    rng = np.random.default_rng(hash(node.key) % 2**32)
+    priors = rng.dirichlet([1.0] * len(node.moves)).astype(np.float32)
+    return priors, float(rng.uniform(-0.5, 0.5))
+
+
+def batched_search(tree, simulations, batch_size):
+    """Search like the UCI engine, several leaves per network call. Returns the batch sizes."""
+    sizes = []
+    while leaves := tree.next_leaves(simulations, batch_size):
+        sizes.append(len(leaves))
+        distinct = {id(pending.leaf) for pending in leaves}
+        assert len(distinct) == len(leaves), "a leaf was returned twice in one batch"
+        for pending in leaves:
+            pending.apply_evaluation(*fake_evaluation(pending.leaf))
+    return sizes
+
+
+def expanded_nodes(node):
+    if node is None or not node.expanded:
+        return
+    yield node
+    for child in node.children:
+        yield from expanded_nodes(child)
+
+
 def play(moves, fen=None):
     board = chess.Board(fen) if fen else chess.Board()
     for move in moves.split():
@@ -139,6 +166,42 @@ class Search(unittest.TestCase):
         self.assertEqual(Node(chess.Board("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1"), 1).terminal, DRAW)
         self.assertEqual(Node(chess.Board("7k/8/6K1/8/8/8/8/8 b - - 0 1"), 1).terminal, DRAW)
         self.assertEqual(Node(chess.Board("7k/8/6K1/8/8/8/8/R7 b - - 100 90"), 1).terminal, DRAW)
+
+    def test_batches_of_one_search_exactly_like_single_leaves(self):
+        single, batched = SearchTree(), SearchTree()
+        while single.next_leaf(300) is not None:
+            single.apply_evaluation(*fake_evaluation(single.leaf))
+        batched_search(batched, 300, 1)
+        np.testing.assert_array_equal(single.root.N, batched.root.N)
+        np.testing.assert_allclose(single.root.Q, batched.root.Q, atol=1e-6)
+
+    def test_virtual_loss_is_removed_after_each_batch(self):
+        tree = SearchTree(play("e2e4 e7e5 g1f3"))
+        sizes = batched_search(tree, 2000, 32)
+        self.assertEqual(tree.root.visits, 2000)                # never overshoots
+        self.assertGreater(sum(sizes) / len(sizes), 16)         # batches really fill up
+        for node in expanded_nodes(tree.root):
+            self.assertEqual(node.N.sum(), node.visits)
+            visited = node.N > 0
+            np.testing.assert_allclose(node.Q[visited], node.W[visited] / node.N[visited],
+                                       atol=1e-5)
+            first_play = max(-1.0, node.value - tree.fpu_reduction)
+            np.testing.assert_allclose(node.Q[~visited], first_play, atol=1e-6)
+
+    def test_batched_search_finds_mate_and_avoids_being_mated(self):
+        white = chess.Board("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1")
+        for board, expected in ((white, "a1a8"), (white.mirror(), "a8a1")):
+            tree = SearchTree(board)
+            batched_search(tree, 400, 32)
+            self.assertEqual(tree.root.moves[tree.choose_move()].uci(), expected)
+        tree = SearchTree(chess.Board("r5k1/8/8/8/8/8/5PPP/6K1 w - - 0 1"))
+        batched_search(tree, 3000, 32)
+        board = tree.root.board.copy()
+        board.push(tree.root.moves[tree.choose_move()])
+        for reply in list(board.legal_moves):
+            board.push(reply)
+            self.assertFalse(board.is_checkmate())
+            board.pop()
 
     def test_subtree_is_reused(self):
         tree = SearchTree()

@@ -11,7 +11,8 @@ picks the edge with the highest Q + U. A checkmated node is worth -1.
 
 The search never calls the network itself. `next_leaf` returns a position that needs an
 evaluation and `apply_evaluation` hands the result back, which lets the caller evaluate
-leaves from many games in a single GPU batch.
+leaves from many games in a single GPU batch. A single game can still fill a batch with
+`next_leaves`, which uses a virtual loss (see there).
 """
 from collections import Counter
 
@@ -60,6 +61,23 @@ class Node:
         self.expanded = True
 
 
+class PendingLeaf:
+    """
+    One leaf of a batch from `SearchTree.next_leaves`. The evaluator treats it like a tree
+    with one pending leaf.
+    """
+    __slots__ = ('tree', 'path', 'leaf')
+
+    def __init__(self, tree, path, leaf):
+        self.tree, self.path, self.leaf = tree, path, leaf
+
+    def write_leaf(self, out):
+        self.tree._write_history(self.path, self.leaf, out)
+
+    def apply_evaluation(self, priors, value):
+        self.tree._finish_leaf(self.path, self.leaf, priors, value)
+
+
 class SearchTree:
     """The game played so far plus the search tree below the current position."""
 
@@ -106,22 +124,81 @@ class SearchTree:
             self._add_root_noise()
 
         while root.visits < simulations:
-            node, path = root, []
-            while True:
-                score = node.Q + (self.c_puct * max(node.visits, 1) ** 0.5) * node.P / (1.0 + node.N)
-                i = int(score.argmax())
-                path.append((node, i))
-                child = node.children[i]
-                if child is None:
-                    child = node.children[i] = self._make_child(node, i, path)
-                node = child
-                if node.terminal is not None:
-                    self._backup(path, node.terminal)
-                    break
-                if not node.expanded:
-                    self.path, self.leaf = path, node
-                    return node
+            path, node = self._walk()
+            if node.terminal is None:
+                self.path, self.leaf = path, node
+                return node
         return None
+
+    def _walk(self):
+        """
+        One walk down the tree with PUCT. Returns (path, node): either a terminal node, whose
+        value is already backed up, or a leaf that needs the network.
+        """
+        node, path = self.root, []
+        while True:
+            score = node.Q + (self.c_puct * max(node.visits, 1) ** 0.5) * node.P / (1.0 + node.N)
+            i = int(score.argmax())
+            path.append((node, i))
+            child = node.children[i]
+            if child is None:
+                child = node.children[i] = self._make_child(node, i, path)
+            node = child
+            if node.terminal is not None:
+                self._backup(path, node.terminal)
+                return path, node
+            if not node.expanded:
+                return path, node
+
+    def next_leaves(self, simulations, batch_size):
+        """
+        Like `next_leaf`, but return up to `batch_size` leaves for one network call. Each walk
+        down the tree is the same PUCT selection. Until its leaf is evaluated, its path counts
+        as a visit that lost (a virtual loss), which steers the next walks to other leaves.
+        `apply_evaluation` of each returned leaf removes the virtual loss again and backs up
+        the real value, so afterwards the tree is the same as after those simulations one at
+        a time, except that later walks of a batch could not use the results of earlier ones.
+        Returns an empty list once the root has been visited `simulations` times.
+        """
+        root = self.root
+        if not root.expanded:
+            return [PendingLeaf(self, [], root)]
+        if self._noise_pending:
+            self._add_root_noise()
+
+        leaves, waiting = [], set()
+        # Visits in flight count towards `simulations`, so the target is never overshot
+        while len(leaves) < batch_size and root.visits < simulations:
+            path, node = self._walk()
+            if node.terminal is not None:
+                continue
+            if id(node) in waiting:
+                # The tree has not changed since this leaf was chosen, so every further walk
+                # would end here too. Evaluate what we have.
+                break
+            waiting.add(id(node))
+            self._add_virtual_loss(path)
+            leaves.append(PendingLeaf(self, path, node))
+        return leaves
+
+    @staticmethod
+    def _add_virtual_loss(path):
+        for node, i in path:
+            node.visits += 1
+            node.N[i] += 1
+            node.W[i] -= 1.0
+            node.Q[i] = node.W[i] / node.N[i]
+
+    def _finish_leaf(self, path, leaf, priors, value):
+        for node, i in path:
+            node.visits -= 1
+            node.N[i] -= 1
+            node.W[i] += 1.0
+            # An edge without visits goes back to the first-play value that expand gave it
+            node.Q[i] = (node.W[i] / node.N[i] if node.N[i]
+                         else max(-1.0, node.value - self.fpu_reduction))
+        leaf.expand(priors, value, self.fpu_reduction)
+        self._backup(path, value)
 
     def apply_evaluation(self, priors, value):
         """Finish the simulation started by `next_leaf` with the network's output."""
@@ -186,8 +263,11 @@ class SearchTree:
         Write the last 8 positions ending in the pending leaf into `out`, a zeroed
         uint64 array of shape (8, 13). Oldest first.
         """
-        records = [node.record for node, _ in self.path[-(HISTORY_STEPS - 1):]]
-        records.append(self.leaf.record)
+        self._write_history(self.path, self.leaf, out)
+
+    def _write_history(self, path, leaf, out):
+        records = [node.record for node, _ in path[-(HISTORY_STEPS - 1):]]
+        records.append(leaf.record)
         missing = HISTORY_STEPS - len(records)
         if missing > 0:
             records = self.past_records[-missing:] + records
