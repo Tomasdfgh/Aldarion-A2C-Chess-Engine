@@ -55,7 +55,7 @@ class SelfPlayConfig:
     def __init__(self):
         self.processes = 28                 # spread evenly over the GPUs
         self.games_per_process = 128        # played at the same time, in two batches
-        self.simulation_num_per_move = 200
+        self.simulation_num_per_move = 400    # 200 until gen 95, when the gains had halved
         self.c_puct = 1.5
         self.fpu_reduction = 0.2
         self.noise_eps = 0.25
