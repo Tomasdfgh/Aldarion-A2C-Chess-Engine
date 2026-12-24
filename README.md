@@ -106,8 +106,11 @@ curl -d '' https://lichess.org/api/bot/account/upgrade -H "Authorization: Bearer
 
 `scripts/start_lichess.sh` starts the bot and Ctrl+C stops it. Every game uses the latest champion,
 and when idle the bot challenges other bots to rated bullet, blitz, rapid and classical games. Both
-can be changed in `lichess/config.yml`, like the time controls. It plays on the CPU, which is as
-fast as a GPU that is busy with training.
+can be changed in `lichess/config.yml`, like the time controls. It searches on the second GPU and
+evaluates 32 positions per network call. That makes the search slightly worse per position (a
+virtual loss steers each batch to different positions before their results are known), but about
+15 times faster: with 1 second per move it won 90.5% of 100 games against the search that
+evaluates one position at a time on the CPU. `scripts/compare_search.py` runs such tests.
 
 To start it at boot and restart it after a crash, run this once instead. It stores the token in
 `~/.config/aldarion/lichess.env`, readable only by you:
