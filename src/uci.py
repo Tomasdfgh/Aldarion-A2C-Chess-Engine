@@ -211,6 +211,9 @@ class Uci:
     def load(self):
         if self.engine is None:
             self.engine = Engine(self.weight_path, self.device, self.batch_size)
+            # The first network calls on a GPU are slow, so make them before the first move
+            self.engine.search(nodes=8 * self.batch_size)
+            self.engine.new_game()
         return self.engine
 
     def think(self, limits):
