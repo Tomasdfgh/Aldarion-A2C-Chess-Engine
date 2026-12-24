@@ -26,7 +26,7 @@ from src.config import Config
 from src.lib.model_manager import ModelManager
 
 MIN_SIMULATIONS = 8         # even without any time left, or the first legal move is played
-MAX_SIMULATIONS = 20000     # per move, limits the memory of the tree
+MAX_SIMULATIONS = 100000    # per move, about 4.7 KB of tree each, so up to about 460 MB
 MOVES_TO_GO = 30            # the remaining time is spread over this many moves
 MAX_CLOCK_SHARE = 0.2       # never use more of the remaining time than this for one move
 INFO_INTERVAL = 1.0
