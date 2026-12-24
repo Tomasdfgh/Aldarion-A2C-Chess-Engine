@@ -46,7 +46,7 @@ def evaluate_candidate(config, models, candidate):
         return False
 
     # Beating the latest champion is not enough if it means losing to an older one
-    if len(champions) > 1:
+    if ev.regression_check and len(champions) > 1:
         older = random.choice(champions[:-1][-10:])
         result = play_match(candidate, older, ev.regression_game_num, config)
         better = result['score'] > 0.5

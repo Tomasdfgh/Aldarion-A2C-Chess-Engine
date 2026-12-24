@@ -60,7 +60,9 @@ give a new network, for example a bigger one, more games to start from.
 1. It plays 400 games against the best model: 200 different openings, each with both colors.
    Its score has to be above 50% by 1.645 standard errors, which an equally strong candidate
    achieves about 5% of the time.
-2. It must score above 50% in 200 games against a random older champion.
+2. Optionally, with `regression_check` in `src/config.py`, it must also score above 50% in 200
+   games against a random older champion. This is off: every candidate that passed the first
+   test passed this one too.
 
 ### Is it really improving?
 
