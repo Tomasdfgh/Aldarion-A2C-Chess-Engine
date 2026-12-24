@@ -10,7 +10,7 @@
 
 ## Introduction
 
-Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the expected result from the current state, from -1 (loss) to +1 (win). Additionally, it employs Monte Carlo Tree Search (MCTS) to find the best move: with 200 simulations per move in self-play, 100 in evaluation games and as many as the clock allows on Lichess. This document explains how to set it up, train it and check that it is improving. Board encoding, the policy layout and the search are documented at the top of `src/agent/board.py` and `src/agent/mcts.py`.
+Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the expected result from the current state, from -1 (loss) to +1 (win). Additionally, it employs Monte Carlo Tree Search (MCTS) to find the best move: with 400 simulations per move in self-play, 100 in evaluation games and as many as the clock allows on Lichess. This document explains how to set it up, train it and check that it is improving. Board encoding, the policy layout and the search are documented at the top of `src/agent/board.py` and `src/agent/mcts.py`.
 
 ## Setup Instruction
 
