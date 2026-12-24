@@ -78,7 +78,9 @@ class EvaluateConfig:
         # Promote only if the score is above 50% by this many standard errors.
         # 1.645 promotes an equally strong candidate 5% of the time.
         self.promotion_z = 1.645
-        # A candidate must also not lose to one random older champion.
+        # Optionally a candidate must also not lose to one random older champion. Off since gen 88:
+        # all 88 candidates that beat the best model passed it, the lowest with 52.2%.
+        self.regression_check = False
         self.regression_game_num = 200
         self.progress_game_num = 200        # per opponent, after every promotion
         # Fixed opponent for the progress checks. Raise the Elo once the score nears 80%.
