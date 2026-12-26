@@ -134,7 +134,7 @@ python -m unittest discover tests    # run the tests
 
 ## Model
 
-A residual network with 10 blocks of 128 filters, a convolutional policy head with 8x8x73
+A residual network with 15 blocks of 192 filters (10 of 128 until gen 100), a convolutional policy head with 8x8x73
 outputs and a value head. The input is 119 planes: the last 8 positions from the perspective
 of the player to move, each with its repetition count and 50-move counter, plus castling rights,
 en passant, color and move number.

@@ -17,8 +17,11 @@ class Config:
 class ModelConfig:
 
     def __init__(self):
-        self.blocks = 10
-        self.filters = 128
+        # Only used to start from nothing; otherwise the size comes from the saved weights.
+        # 10x128 until gen 100, when it stopped improving. A 15x192 network trained from scratch
+        # on the newest 50M positions (scripts/train_bigger_network.py) beat it by 72 Elo.
+        self.blocks = 15
+        self.filters = 192
 
 
 class TrainerConfig:
