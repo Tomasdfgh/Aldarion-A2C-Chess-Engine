@@ -67,7 +67,7 @@ give a new network, for example a bigger one, more games to start from.
 ### Is it really improving?
 
 Promotions alone do not prove progress. After each one the new champion therefore plays fresh
-games against Stockfish limited to about 2000 Elo and the champion from 5 generations
+games against Stockfish limited to about 2200 Elo and the champion from 5 generations
 earlier. These are the `PROGRESS` lines in `logs/evaluation.log`.
 Scores that stay around 50% against older generations mean the promotions are noise.
 
@@ -134,7 +134,7 @@ python -m unittest discover tests    # run the tests
 
 ## Model
 
-A residual network with 10 blocks of 128 filters, a convolutional policy head with 8x8x73
+A residual network with 15 blocks of 192 filters (10 of 128 until gen 100), a convolutional policy head with 8x8x73
 outputs and a value head. The input is 119 planes: the last 8 positions from the perspective
 of the player to move, each with its repetition count and 50-move counter, plus castling rights,
 en passant, color and move number.

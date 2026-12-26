@@ -17,8 +17,11 @@ class Config:
 class ModelConfig:
 
     def __init__(self):
-        self.blocks = 10
-        self.filters = 128
+        # Only used to start from nothing; otherwise the size comes from the saved weights.
+        # 10x128 until gen 100, when it stopped improving. A 15x192 network trained from scratch
+        # on the newest 50M positions (scripts/train_bigger_network.py) beat it by 72 Elo.
+        self.blocks = 15
+        self.filters = 192
 
 
 class TrainerConfig:
@@ -84,7 +87,7 @@ class EvaluateConfig:
         self.regression_game_num = 200
         self.progress_game_num = 200        # per opponent, after every promotion
         # Fixed opponent for the progress checks. Raise the Elo once the score nears 80%.
-        self.progress_opponent = 'stockfish-2000'
+        self.progress_opponent = 'stockfish-2200'   # 2000 until gen 102, which scored 83%
         self.max_archives = 10
 
 
