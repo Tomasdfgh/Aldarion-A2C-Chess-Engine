@@ -29,8 +29,10 @@ class TrainerConfig:
     def __init__(self):
         self.device = 'cuda:0'
         self.batch_size = 1024
-        # 0.02 until step 122000, when the loss had been flat for about 10 hours
-        self.lr = 0.002
+        # 0.02 until step 122000, when the loss had been flat for about 10 hours, then 0.002.
+        # Back to 0.02 at step 352000 (gen 108): the 15x192 network still has room, but its
+        # gains had fallen from +113 to +31 Elo over 5 generations at 0.002.
+        self.lr = 0.02
         self.warmup_steps = 300
         self.momentum = 0.9
         self.weight_decay = 1e-4
