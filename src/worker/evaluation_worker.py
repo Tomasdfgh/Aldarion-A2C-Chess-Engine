@@ -9,13 +9,15 @@ import time
 from datetime import datetime
 
 from src.lib.model_manager import ModelManager
-from src.training.match import play_match
+from src.training.match import play_match, summarize
 
 logger = logging.getLogger(__name__)
 
 # Progress checks use openings that the promotion matches never use. With the same ones they
 # would replay the very games that led to the promotion.
 PROGRESS_FIRST_PAIR = 10000
+# The confirmation match of a candidate that passed, on openings of its own for the same reason
+CONFIRMATION_FIRST_PAIR = 20000
 
 
 def log_match(config, player_a, player_b, result, **extra):
@@ -32,6 +34,12 @@ def format_result(result):
             f"{result['score']:.1%} ± {result['error']:.1%}, Elo {result['elo']:+.0f}")
 
 
+def confirm(first, second, z):
+    """Both matches together, and whether that is above 50% by `z` standard errors"""
+    combined = summarize(first['game_list'] + second['game_list'])
+    return combined, combined['score'] - z * combined['error'] > 0.5
+
+
 def evaluate_candidate(config, models, candidate):
     """Returns True if the candidate should be promoted"""
     ev = config.eval
@@ -44,6 +52,16 @@ def evaluate_candidate(config, models, candidate):
     logger.info(f"{name} vs best ({os.path.basename(champions[-1])}): {format_result(result)}")
     if not better:
         return False
+
+    if ev.confirmation:
+        second = play_match(candidate, config.resource.best_weight_path, ev.game_num, config,
+                            first_pair=CONFIRMATION_FIRST_PAIR)
+        combined, better = confirm(result, second, ev.confirmation_z)
+        log_match(config, candidate, champions[-1], second, confirmation=True, passed=better)
+        logger.info(f"{name} confirmation vs best: {format_result(second)}, "
+                    f"together {format_result(combined)}")
+        if not better:
+            return False
 
     # Beating the latest champion is not enough if it means losing to an older one
     if ev.regression_check and len(champions) > 1:

@@ -17,6 +17,7 @@ from src.config import Config
 from src.lib.model_manager import ModelManager
 from src.training.match import STOCKFISH_PATH, _reference_move, play_match, summarize
 from src.training.selfplay import SelfPlayGame
+from src.worker.evaluation_worker import confirm
 
 
 def search(tree, simulations, value=0.0):
@@ -292,6 +293,23 @@ class Evaluation(unittest.TestCase):
             result = summarize(games)
             promoted += result['score'] - 1.645 * result['error'] > 0.5
         self.assertLess(promoted / 2000, 0.07)
+
+    def test_confirmation_stops_most_lucky_promotions(self):
+        rng = random.Random(0)
+
+        def match(win, loss):
+            games = [{'score': rng.choices([1.0, 0.5, 0.0], [win, 1 - win - loss, loss])[0],
+                      'plies': 1} for _ in range(400)]
+            return summarize(games)
+
+        for win, loss, low, high in ((0.33, 0.33, 0, 0.02), (0.40, 0.30, 0.6, 1)):
+            passed = confirmed = 0
+            for _ in range(2000):
+                first = match(win, loss)
+                if first['score'] - 1.645 * first['error'] > 0.5:
+                    passed += 1
+                    confirmed += confirm(first, match(win, loss), 1.96)[1]
+            self.assertTrue(low <= confirmed / 2000 <= high, (win, loss, passed, confirmed))
 
     @unittest.skipUnless(os.path.exists(STOCKFISH_PATH), "Stockfish is not installed")
     def test_stockfish_plays_full_games(self):

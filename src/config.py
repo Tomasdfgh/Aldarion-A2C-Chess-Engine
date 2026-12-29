@@ -51,8 +51,9 @@ class TrainerConfig:
         # so with a small window higher values make the value head memorize games (at 1.0 with
         # 1.5 million positions it did worse than guessing the average). With 24 million, the
         # test networks trained on each position 2 to 6 times without that problem.
-        # 2.0 until step 374000 (gen 108): the 15x192 trainer was idle, waiting for new games.
-        self.samples_per_position = 3.0
+        # 3.0 from step 374000 to 416000 gave candidates more often but no strength, while the
+        # value loss on training games fell and on unseen games did not.
+        self.samples_per_position = 2.0
         self.steps_per_candidate = 2000      # about every 30 minutes
 
 
@@ -84,6 +85,12 @@ class EvaluateConfig:
         # Promote only if the score is above 50% by this many standard errors.
         # 1.645 promotes an equally strong candidate 5% of the time.
         self.promotion_z = 1.645
+        # A candidate that passes plays as many games again on other openings, and is promoted
+        # only if all of them together are above 50% by this many standard errors. Without it,
+        # testing about 20 equal candidates per promotion made lucky promotions likely: gen 109
+        # passed with 53.8% but scored 49.2% against gen 104.
+        self.confirmation = True
+        self.confirmation_z = 1.96
         # Optionally a candidate must also not lose to one random older champion. Off since gen 88:
         # all 88 candidates that beat the best model passed it, the lowest with 52.2%.
         self.regression_check = False
