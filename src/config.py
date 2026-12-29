@@ -51,7 +51,8 @@ class TrainerConfig:
         # so with a small window higher values make the value head memorize games (at 1.0 with
         # 1.5 million positions it did worse than guessing the average). With 24 million, the
         # test networks trained on each position 2 to 6 times without that problem.
-        self.samples_per_position = 2.0
+        # 2.0 until step 374000 (gen 108): the 15x192 trainer was idle, waiting for new games.
+        self.samples_per_position = 3.0
         self.steps_per_candidate = 2000      # about every 30 minutes
 
 
