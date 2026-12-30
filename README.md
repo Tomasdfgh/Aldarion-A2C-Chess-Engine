@@ -12,6 +12,25 @@
 
 Welcome to Aldarion, a chess engine trained using an adapted AlphaZero algorithm. Aldarion leverages an actor-critic model, consisting of a policy head for determining the next move and a value head for predicting the expected result from the current state, from -1 (loss) to +1 (win). Additionally, it employs Monte Carlo Tree Search (MCTS) to find the best move: with 200 simulations per move in self-play, 100 in evaluation games and as many as the clock allows on Lichess. This document explains how to set it up, train it and check that it is improving. Board encoding, the policy layout and the search are documented at the top of `src/agent/board.py` and `src/agent/mcts.py`.
 
+## Training progress
+
+![Elo by training step](docs/figures/elo_by_step.png)
+
+Every champion's Elo, fitted to all progress-check games at once (fresh games against Stockfish, a material-counting player and earlier champions, never the promotion matches, which only count after a good result), with Stockfish limited to 2000 pinned at 2000. Most of the climb happened in the first 40,000 steps, which the log axis spreads out:
+
+![Elo by training step, log axis](docs/figures/elo_by_step_log.png)
+
+![Policy loss](docs/figures/policy_loss.png)
+
+![Value loss](docs/figures/value_loss.png)
+
+The value loss on all steps (`docs/figures/value_loss_log.png`) also shows the first hours, when the network memorized games from a window that was far too small. Portrait versions of every chart are in `docs/figures/`. To redraw them from the logs:
+
+```bash
+python scripts/progress_data.py     # logs -> docs/progress.json
+python scripts/plot_progress.py     # docs/progress.json -> docs/figures/*.png (needs matplotlib)
+```
+
 ## Setup Instruction
 
 ### Prerequisites
