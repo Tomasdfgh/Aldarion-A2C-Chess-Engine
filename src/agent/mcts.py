@@ -86,6 +86,7 @@ class SearchTree:
         """`board` may carry a move stack, which then becomes the game history."""
         board = chess.Board() if board is None else board
         self.c_puct = c_puct
+        self.forced_k = 0.0         # forced playouts at the root, see `_walk`
         self.fpu_reduction = fpu_reduction
         self.dirichlet_alpha = dirichlet_alpha
         self.noise_eps = noise_eps
@@ -138,6 +139,12 @@ class SearchTree:
         node, path = self.root, []
         while True:
             score = node.Q + (self.c_puct * max(node.visits, 1) ** 0.5) * node.P / (1.0 + node.N)
+            if self.forced_k and node is self.root:
+                # Forced playouts (KataGo): a root move that has been visited but has fewer
+                # than sqrt(k * P * visits) visits goes first
+                short = (node.N > 0) & (node.N < np.sqrt(self.forced_k * node.P * node.visits))
+                if short.any():
+                    score = np.where(short, score + 1e6, score)
             i = int(score.argmax())
             path.append((node, i))
             child = node.children[i]
@@ -225,6 +232,39 @@ class SearchTree:
             node.N[i] += 1
             node.W[i] += value
             node.Q[i] = node.W[i] / node.N[i]
+
+    def skip_noise(self):
+        """Search the current root without Dirichlet noise."""
+        self._noise_pending = False
+
+    def best_value(self):
+        """Search value of the most visited root move, for the player to move at the root."""
+        root = self.root
+        return float(root.Q[int(root.N.argmax())])
+
+    def policy_target_visits(self):
+        """
+        Root visit counts for the policy target. With forced playouts, a move other than the
+        most visited loses the visits it would not have got without them: as many as were
+        forced, as long as its PUCT score stays below that of the most visited move. A move
+        left with one visit or none is dropped (KataGo's policy target pruning).
+        """
+        root = self.root
+        visits = root.N.copy()
+        if not self.forced_k:
+            return visits
+        best = int(visits.argmax())
+        scale = self.c_puct * max(root.visits, 1) ** 0.5
+        best_score = root.Q[best] + scale * root.P[best] / (1.0 + visits[best])
+        forced = np.sqrt(self.forced_k * root.P * root.visits)
+        for i in np.flatnonzero(visits):
+            if i == best or root.Q[i] >= best_score:
+                continue
+            # The fewest visits at which its PUCT score is still at most the best one's
+            fewest = np.ceil(scale * root.P[i] / (best_score - root.Q[i]) - 1.0)
+            kept = min(visits[i], max(visits[i] - np.floor(forced[i]), fewest, 0.0))
+            visits[i] = 0.0 if kept < visits[i] and kept <= 1 else kept
+        return visits
 
     def _add_root_noise(self):
         root = self.root

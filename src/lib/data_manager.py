@@ -8,6 +8,9 @@ Arrays per file, one row per position:
     indices  uint16 (n, MAX_POLICY) policy indices of the legal moves, NO_MOVE padded
     visits   uint16 (n, MAX_POLICY) search visits of those moves
     outcome  int8   (n,)           +1 / 0 / -1 for the player to move
+    full     bool   (n,)           the visits come from a full search and are a policy target
+    q        float16 (n,)          search value of the best move for the player to move
+Files written before playout cap randomization have neither: they read as full, with q NaN.
 """
 import glob
 import logging
@@ -21,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 MAX_POLICY = 128        # positions with more legal moves keep the 128 most visited
 NO_MOVE = 65535
-FIELDS = ('history', 'state', 'indices', 'visits', 'outcome')
+FIELDS = ('history', 'state', 'indices', 'visits', 'outcome', 'full', 'q')
 
 
 class DataManager:
@@ -57,7 +60,11 @@ class DataManager:
     @staticmethod
     def read(path):
         with np.load(path, allow_pickle=False) as data:
-            return {field: data[field] for field in FIELDS}
+            arrays = {field: data[field] for field in FIELDS if field in data}
+        count = len(arrays['outcome'])
+        arrays.setdefault('full', np.ones(count, dtype=bool))
+        arrays.setdefault('q', np.full(count, np.nan, dtype=np.float16))
+        return arrays
 
     def get_archived_files(self):
         """Files that left the training window, oldest first"""

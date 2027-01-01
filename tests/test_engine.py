@@ -18,6 +18,7 @@ from src.lib.model_manager import ModelManager
 from src.training.match import STOCKFISH_PATH, _reference_move, play_match, summarize
 from src.training.selfplay import SelfPlayGame
 from src.worker.evaluation_worker import confirm
+from src.worker.training_worker import compute_loss
 
 
 def search(tree, simulations, value=0.0):
@@ -229,6 +230,116 @@ class Training(unittest.TestCase):
                 game.tree.apply_evaluation(np.full(count, 1 / count, dtype=np.float32), 0.0)
             self.assertEqual(game.outcome, (result, 'checkmate'))
             self.assertEqual(game.training_arrays()['outcome'][-1], 1)      # the mating side
+
+    @staticmethod
+    def play_game(config, evaluation, rng=0, can_resign=None):
+        game = SelfPlayGame(config, np.random.default_rng(rng))
+        if can_resign is not None:
+            game.can_resign = can_resign
+        while game.run_to_leaf():
+            game.tree.apply_evaluation(*evaluation(game.tree.leaf))
+        return game
+
+    def test_playout_cap_mixes_full_and_fast_searches(self):
+        config = Config(tempfile.mkdtemp()).selfplay
+        config.full_simulations, config.fast_simulations = 60, 12
+        config.max_game_length, config.resign_threshold = 200, None
+        game = self.play_game(config, fake_evaluation)
+        arrays = game.training_arrays()
+        self.assertEqual(len(arrays['full']), len(game.positions))
+        self.assertTrue(0.1 < arrays['full'].mean() < 0.45)
+        self.assertTrue(np.isfinite(arrays['q'].astype(np.float32)).all())
+        self.assertTrue((np.abs(arrays['q'].astype(np.float32)) <= 1).all())
+
+    def test_fast_searches_have_no_noise_or_forced_playouts(self):
+        config = Config(tempfile.mkdtemp()).selfplay
+        config.full_search_share = 0.0
+        game = SelfPlayGame(config, np.random.default_rng(0))
+        self.assertFalse(game.full)
+        self.assertFalse(game.tree._noise_pending)
+        self.assertEqual(game.tree.forced_k, 0.0)
+        config.full_search_share = 1.0
+        game = SelfPlayGame(config, np.random.default_rng(0))
+        self.assertTrue(game.full and game.tree._noise_pending)
+        self.assertEqual(game.tree.forced_k, config.forced_playouts_k)
+
+    def test_forced_playouts_are_pruned_from_the_policy_target(self):
+        tree = SearchTree(noise_eps=0.25, rng=np.random.default_rng(1))
+        tree.forced_k = 2.0
+        while tree.next_leaf(600) is not None:
+            tree.apply_evaluation(*fake_evaluation(tree.leaf))
+        root, target = tree.root, tree.policy_target_visits()
+        best = int(root.N.argmax())
+        self.assertEqual(target[best], root.N[best])
+        self.assertTrue((target <= root.N).all())
+        self.assertLess(target.sum(), root.N.sum())
+        self.assertFalse(((target == 1) & (root.N > 1)).any())
+        tree.forced_k = 0.0
+        self.assertTrue((tree.policy_target_visits() == root.N).all())
+
+    def test_forced_playouts_give_visited_moves_their_minimum(self):
+        plain = SearchTree(noise_eps=0.25, rng=np.random.default_rng(2))
+        forced = SearchTree(noise_eps=0.25, rng=np.random.default_rng(2))
+        forced.forced_k = 2.0
+        for tree in (plain, forced):
+            while tree.next_leaf(400) is not None:
+                tree.apply_evaluation(*fake_evaluation(tree.leaf))
+        # More root moves get a real look with forced playouts
+        self.assertGreater((forced.root.N >= 5).sum(), (plain.root.N >= 5).sum())
+
+    @staticmethod
+    def white_is_winning(node):
+        count = len(node.moves)
+        return np.full(count, 1 / count, dtype=np.float32), 0.99 if node.board.turn else -0.99
+
+    def test_the_losing_side_resigns_after_two_low_values(self):
+        config = Config(tempfile.mkdtemp()).selfplay
+        config.full_simulations = config.fast_simulations = 20
+        game = self.play_game(config, self.white_is_winning, can_resign=True)
+        self.assertEqual(game.outcome, (1, 'resignation'))
+        self.assertEqual(len(game.positions), 4)    # black resigns on its second move
+        self.assertIsNone(game.resign_check())
+        self.assertEqual(game.training_arrays()['outcome'].tolist(), [1, -1, 1, -1])
+
+    def test_a_game_played_out_records_whether_resigning_was_wrong(self):
+        config = Config(tempfile.mkdtemp()).selfplay
+        config.full_simulations = config.fast_simulations = 20
+        config.max_game_length = 40
+        game = self.play_game(config, self.white_is_winning, can_resign=False)
+        self.assertEqual(game.would_resign, chess.BLACK)
+        self.assertNotEqual(game.outcome[1], 'resignation')
+        self.assertEqual(game.resign_check(), game.outcome[0] != 1)
+
+    def test_policy_loss_ignores_fast_searches_and_value_target_blends(self):
+        torch.manual_seed(0)
+        net = ChessNet(1, 8).eval()
+        rng = np.random.default_rng(0)
+        tree = SearchTree()
+        moves = len(tree.root.moves)
+        indices = np.full((4, 128), 65535, dtype=np.uint16)
+        indices[:, :moves] = tree.root.indices
+        batch = {'history': np.stack([tree.root_history()] * 4),
+                 'state': np.full(4, tree.root.state, dtype=np.int64),
+                 'indices': indices,
+                 'visits': np.zeros((4, 128), dtype=np.uint16),
+                 'outcome': np.array([1, -1, 0, 1], dtype=np.int8),
+                 'full': np.array([True, True, False, False]),
+                 'q': np.array([0.5, np.nan, 0.2, -0.4], dtype=np.float16)}
+        batch['visits'][:, :moves] = rng.integers(0, 50, (4, moves))
+        full_only = {k: v[:2] for k, v in batch.items()}
+        device = torch.device('cpu')
+        with torch.no_grad():
+            policy, value = compute_loss(net, batch, device)
+            policy_full, _ = compute_loss(net, full_only, device)
+            _, blended = compute_loss(net, batch, device, q_weight=0.5)
+            _, predicted = net(br.decode_planes(torch.from_numpy(batch['history'].view(np.int64)),
+                                                torch.from_numpy(batch['state'])))
+        self.assertAlmostEqual(policy.item(), policy_full.item(), places=3)
+        # Only the first row has a full search with a value: its target is (1 + 0.5) / 2
+        target = torch.tensor([0.75, -1.0, 0.0, 1.0])
+        self.assertAlmostEqual(blended.item(), ((predicted.squeeze(1) - target) ** 2).mean().item(),
+                               places=2)
+        self.assertNotAlmostEqual(blended.item(), value.item(), places=4)
 
     def test_unreadable_best_model_is_not_replaced(self):
         config = Config(tempfile.mkdtemp())

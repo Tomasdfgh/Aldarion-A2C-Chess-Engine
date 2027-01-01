@@ -55,6 +55,12 @@ class TrainerConfig:
         # value loss on training games fell and on unseen games did not.
         self.samples_per_position = 2.0
         self.steps_per_candidate = 2000      # about every 30 minutes
+        # Value target: (1 - w) * game result + w * the search's value of its best move, on
+        # positions from a full search (see SelfPlayConfig.playout_cap). The game result gives
+        # every position of a game the same noisy label; the search value is less noisy but
+        # only as good as the search. 0 trains on the game result only (as before step 454000).
+        # Older data has no search value and always uses the game result.
+        self.value_q_weight = 0.5
 
 
 class SelfPlayConfig:
@@ -63,6 +69,26 @@ class SelfPlayConfig:
         self.processes = 28                 # spread evenly over the GPUs
         self.games_per_process = 128        # played at the same time, in two batches
         self.simulation_num_per_move = 200    # 400 from gen 96 to 98 promoted 4x less often, with no gain
+        # Playout cap randomization (KataGo): a share of moves get a full search and become
+        # policy targets; the others get a fast search without noise that only picks the move
+        # and trains the value head. With tree reuse this costs about 6% more network evaluations
+        # per move than 200 on every move (169 vs 159 with a fake network; 600 would be 187),
+        # for policy targets from 2.5x deeper searches and about as many games per hour.
+        # Off: every move gets simulation_num_per_move and is a policy target (as before gen 111).
+        self.playout_cap = True
+        self.full_search_share = 0.25
+        self.full_simulations = 500
+        self.fast_simulations = 100
+        # Forced playouts (KataGo), full searches only: every root move that has been visited
+        # gets at least sqrt(k * prior * root visits) visits, so moves boosted by the noise are
+        # really tried. The extra visits are pruned from the policy target again wherever the
+        # move would not have been chosen without them. 0 turns both off.
+        self.forced_playouts_k = 2.0
+        # Resign when the value of the best move is below this for the side to move on two of
+        # its moves in a row. In a share of games resigning is off, to count how often a side
+        # that would have resigned did not lose. None turns resigning off.
+        self.resign_threshold = -0.9
+        self.resign_playthrough = 0.1
         self.c_puct = 1.5
         self.fpu_reduction = 0.2
         self.noise_eps = 0.25

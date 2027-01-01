@@ -46,6 +46,11 @@ class ArchiveTest(unittest.TestCase):
         moved = self.data.read(self.data.get_archived_files()[0])
         self.assertEqual(moved['outcome'].tolist(), [1] * 10)
 
+    def test_files_without_search_fields_read_as_full_searches(self):
+        data = self.data.read(self.data.write(positions(10, 1), 0))
+        self.assertTrue(data['full'].all())
+        self.assertTrue(np.isnan(data['q'].astype(np.float32)).all())
+
     def test_a_full_archive_loses_its_oldest_files(self):
         files = self.write(*[0] * 9)
         self.assertEqual(self.data.archive_old_files(), (6, 2))

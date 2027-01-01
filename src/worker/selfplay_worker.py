@@ -34,12 +34,18 @@ def start_selfplay_worker(config):
         process.start()
         return process
 
+    search = (f"{sp.full_simulations} simulations on {sp.full_search_share:.0%} of moves, "
+              f"{sp.fast_simulations} on the rest" if sp.playout_cap
+              else f"{sp.simulation_num_per_move} simulations per move")
+    resign = ("no resigning" if sp.resign_threshold is None else
+              f"resigning below {sp.resign_threshold} except in {sp.resign_playthrough:.0%} of games")
     logger.info(f"Starting {sp.processes} processes with {sp.games_per_process} games each on "
-                f"{', '.join(devices)}, {sp.simulation_num_per_move} simulations per move")
+                f"{', '.join(devices)}, {search}, {resign}")
     processes = [launch(i) for i in range(sp.processes)]
     failures = 0
     total_games = 0
     results, reasons, positions, evaluations = Counter(), Counter(), 0, 0
+    checked = wrong = 0     # games played out that would have been resigned, since the start
     last_report = time.time()
 
     try:
@@ -47,7 +53,10 @@ def start_selfplay_worker(config):
             try:
                 message = stats_queue.get(timeout=5)
                 if message[0] == 'game':
-                    _, (result, reason), plies = message
+                    _, (result, reason), plies, resign_wrong = message
+                    if resign_wrong is not None:
+                        checked += 1
+                        wrong += resign_wrong
                     results[result] += 1
                     reasons[reason] += 1
                     positions += plies
@@ -78,6 +87,9 @@ def start_selfplay_worker(config):
                     f"{positions / games:.0f} plies on average, "
                     f"{positions / elapsed * 3600:,.0f} positions/h, {speed}, "
                     f"{total_games:,} games in total. Endings: {dict(reasons.most_common())}")
+                if checked:
+                    logger.info(f"Resign check: {wrong} of {checked} games played out that would "
+                                f"have been resigned were not lost ({wrong / checked:.1%})")
             else:
                 logger.info(f"No games finished yet, {speed}")
             data_manager.archive_old_files()

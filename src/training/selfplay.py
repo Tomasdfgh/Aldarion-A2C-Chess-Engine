@@ -15,12 +15,30 @@ class SelfPlayGame:
 
     def __init__(self, config, rng):
         self.config = config
+        self.rng = rng
         self.tree = SearchTree(c_puct=config.c_puct, fpu_reduction=config.fpu_reduction,
                                dirichlet_alpha=config.dirichlet_alpha,
                                noise_eps=config.noise_eps, rng=rng)
         self.positions = []
         self.outcome = None
-        self.target = config.simulation_num_per_move
+        self.can_resign = (config.resign_threshold is not None
+                           and rng.random() >= config.resign_playthrough)
+        self.would_resign = None    # in a game played out: the side that would have resigned
+        self.low = {True: False, False: False}  # last value of each side below the threshold
+        self._choose_search()
+
+    def _choose_search(self):
+        """Full or fast search for the move at the root, see SelfPlayConfig.playout_cap"""
+        config, tree = self.config, self.tree
+        if config.playout_cap:
+            self.full = bool(self.rng.random() < config.full_search_share)
+            simulations = config.full_simulations if self.full else config.fast_simulations
+        else:
+            self.full, simulations = True, config.simulation_num_per_move
+        tree.forced_k = config.forced_playouts_k if self.full and config.playout_cap else 0.0
+        if not self.full:
+            tree.skip_noise()
+        self.target = tree.simulation_target(simulations)
 
     def run_to_leaf(self):
         """Search and play until the network is needed (True) or the game is over (False)"""
@@ -33,21 +51,42 @@ class SelfPlayGame:
     def _play_move(self):
         tree, config = self.tree, self.config
         root = tree.root
+        counts = tree.policy_target_visits() if self.full else root.N
         indices = np.full(MAX_POLICY, NO_MOVE, dtype=np.uint16)
         visits = np.zeros(MAX_POLICY, dtype=np.uint16)
-        order = np.argsort(-root.N, kind='stable')[:MAX_POLICY]
+        order = np.argsort(-counts, kind='stable')[:MAX_POLICY]
         indices[:len(order)] = np.asarray(root.indices)[order]
-        visits[:len(order)] = root.N[order]
-        self.positions.append((tree.root_history(), root.state, indices, visits, root.board.turn))
+        visits[:len(order)] = counts[order]
+        value = tree.best_value()
+        self.positions.append((tree.root_history(), root.state, indices, visits, root.board.turn,
+                               self.full, value))
 
+        if self._resigns(root.board.turn, value):
+            return
         early = len(self.positions) <= config.temperature_plies
         move = root.moves[tree.choose_move(config.temperature if early else 0.0)]
         tree.advance(move)
-        self.target = tree.simulation_target(config.simulation_num_per_move)
+        self._choose_search()
         self.outcome = describe_result(tree.root, len(self.positions), config.max_game_length)
 
+    def _resigns(self, turn, value):
+        """Whether the side to move resigns (and the game ends) after this search"""
+        threshold = self.config.resign_threshold
+        if threshold is None:
+            return False
+        low = value < threshold
+        resign, self.low[turn] = low and self.low[turn], low
+        if not resign:
+            return False
+        if not self.can_resign:
+            if self.would_resign is None:
+                self.would_resign = turn
+            return False
+        self.outcome = (-1 if turn else 1), 'resignation'
+        return True
+
     def training_arrays(self):
-        history, state, indices, visits, turns = zip(*self.positions)
+        history, state, indices, visits, turns, full, value = zip(*self.positions)
         result = self.outcome[0]
         return {
             'history': np.stack(history),
@@ -55,7 +94,17 @@ class SelfPlayGame:
             'indices': np.stack(indices),
             'visits': np.stack(visits),
             'outcome': np.array([result if t else -result for t in turns], dtype=np.int8),
+            'full': np.array(full, dtype=bool),
+            'q': np.array(value, dtype=np.float16),
         }
+
+    def resign_check(self):
+        """For a game played out that would have been resigned: whether the resignation was
+        wrong, that is the side that would have resigned did not lose. None otherwise."""
+        if self.would_resign is None:
+            return None
+        lost = -1 if self.would_resign else 1
+        return self.outcome[0] != lost
 
 
 def selfplay_process(process_id, device, config, stats_queue):
@@ -85,7 +134,8 @@ def selfplay_process(process_id, device, config, stats_queue):
                 while not game.run_to_leaf():
                     finished.append(game.training_arrays())
                     stored += len(game.positions)
-                    stats_queue.put(('game', game.outcome, len(game.positions)))
+                    stats_queue.put(('game', game.outcome, len(game.positions),
+                                     game.resign_check()))
                     game = games[i] = SelfPlayGame(sp, rng)
             pending[g] = evaluator.submit([game.tree for game in games])
             evaluations += len(games)
