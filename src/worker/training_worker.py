@@ -170,7 +170,8 @@ class Trainer:
     def validate(self, data):
         """Loss on games the network was not trained on yet, to notice overfitting"""
         batch = {field: array[:4096] for field, array in data.items()}
-        # Against the game result only, so that it stays comparable with earlier steps
+        # Against the game result only. Not comparable with steps before 462000: resigning ended
+        # the easy, already decided part of the games, so the unseen games themselves are harder.
         policy, value = compute_loss(self.average, batch, self.device)
         # What always guessing the average result would score. The value head is only useful
         # if it does better than this.
