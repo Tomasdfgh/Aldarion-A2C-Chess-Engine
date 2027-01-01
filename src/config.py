@@ -58,7 +58,7 @@ class TrainerConfig:
         # Value target: (1 - w) * game result + w * the search's value of its best move, on
         # positions from a full search (see SelfPlayConfig.playout_cap). The game result gives
         # every position of a game the same noisy label; the search value is less noisy but
-        # only as good as the search. 0 trains on the game result only (as before step 454000).
+        # only as good as the search. 0 trains on the game result only (as before step 462000).
         # Older data has no search value and always uses the game result.
         self.value_q_weight = 0.5
 
