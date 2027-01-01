@@ -33,6 +33,8 @@ class ReplayBuffer:
             'indices': np.empty((capacity, MAX_POLICY), dtype=np.uint16),
             'visits': np.empty((capacity, MAX_POLICY), dtype=np.uint16),
             'outcome': np.empty(capacity, dtype=np.int8),
+            'full': np.empty(capacity, dtype=bool),
+            'q': np.empty(capacity, dtype=np.float16),
         }
         self.size = 0
         self.next = 0
@@ -60,6 +62,8 @@ def to_device(batch, device):
             array = array.view(np.int64)
         elif array.dtype == np.uint16:
             array = array.astype(np.int32)
+        elif array.dtype == np.float16:
+            array = array.astype(np.float32)
         tensor = torch.from_numpy(np.ascontiguousarray(array))
         if device.type == 'cuda':
             tensor = tensor.pin_memory()
@@ -67,12 +71,14 @@ def to_device(batch, device):
     return tensors
 
 
-def compute_loss(net, batch, device):
+def compute_loss(net, batch, device, q_weight=0.0):
     """
     AlphaZero loss: cross-entropy between the search visits and the policy over the legal
-    moves, and mean squared error between the game result and the value.
+    moves, and mean squared error between the value and its target. The policy loss only
+    counts positions from a full search. The value target is the game result, blended with
+    the search value by `q_weight` where a full search gave one.
     """
-    history, state, indices, visits, outcome = to_device(batch, device)
+    history, state, indices, visits, outcome, full, q = to_device(batch, device)
     planes = decode_planes(history, state).to(memory_format=torch.channels_last)
     with torch.autocast(device.type, dtype=torch.bfloat16):
         logits, value = net(planes)
@@ -80,9 +86,15 @@ def compute_loss(net, batch, device):
     illegal = indices == NO_MOVE
     logits = logits.float().gather(1, indices.long().masked_fill(illegal, 0))
     log_probs = logits.masked_fill(illegal, -1e9).log_softmax(dim=1)
-    target = visits.float() / visits.sum(dim=1, keepdim=True)
-    policy_loss = -(target * log_probs).sum(dim=1).mean()
-    value_loss = F.mse_loss(value.float().squeeze(1), outcome.float())
+    target = visits.float() / visits.sum(dim=1, keepdim=True).clamp(min=1)
+    weight = full.float()
+    policy_loss = -((target * log_probs).sum(dim=1) * weight).sum() / weight.sum().clamp(min=1)
+
+    value_target = outcome.float()
+    if q_weight:
+        blend = full & ~q.isnan()
+        value_target = torch.where(blend, (1 - q_weight) * value_target + q_weight * q, value_target)
+    value_loss = F.mse_loss(value.float().squeeze(1), value_target)
     return policy_loss, value_loss
 
 
@@ -158,6 +170,8 @@ class Trainer:
     def validate(self, data):
         """Loss on games the network was not trained on yet, to notice overfitting"""
         batch = {field: array[:4096] for field, array in data.items()}
+        # Against the game result only. Not comparable with steps before 462000: resigning ended
+        # the easy, already decided part of the games, so the unseen games themselves are harder.
         policy, value = compute_loss(self.average, batch, self.device)
         # What always guessing the average result would score. The value head is only useful
         # if it does better than this.
@@ -170,7 +184,7 @@ class Trainer:
             group['lr'] = self.tr.lr * min(1.0, (self.step + 1) / self.tr.warmup_steps)
         window = max(self.tr.min_window, int(self.positions_seen * self.tr.window_fraction))
         batch = self.buffer.sample(self.rng, self.tr.batch_size, window)
-        policy_loss, value_loss = compute_loss(self.net, batch, self.device)
+        policy_loss, value_loss = compute_loss(self.net, batch, self.device, self.tr.value_q_weight)
         loss = self.tr.loss_weights[0] * policy_loss + self.tr.loss_weights[1] * value_loss
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
