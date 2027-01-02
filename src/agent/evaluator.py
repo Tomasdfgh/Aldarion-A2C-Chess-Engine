@@ -9,16 +9,20 @@ MAX_MOVES = 218     # the most legal moves any chess position has
 
 
 class Evaluator:
-    def __init__(self, weight_path, device):
+    def __init__(self, weight_path, device, compiled=False):
+        """`compiled` uses torch.compile. Only for batches that always have the same size."""
         self.device = torch.device(device)
         self.cuda = self.device.type == 'cuda'
+        self.compiled = compiled and self.cuda
         self.load(weight_path)
 
     def load(self, weight_path):
         net = load_network(weight_path).fuse_for_inference().to(self.device)
         if self.cuda:
             net = net.half()
-        self.net = net.to(memory_format=torch.channels_last)
+        net = net.to(memory_format=torch.channels_last)
+        # The first batch after this takes about 10 seconds longer, also after every promotion
+        self.net = torch.compile(net) if self.compiled else net
 
     @torch.inference_mode()
     def submit(self, trees):

@@ -118,7 +118,7 @@ def selfplay_process(process_id, device, config, stats_queue):
     weight_path = config.resource.best_weight_path
 
     version = os.stat(weight_path).st_mtime_ns
-    evaluator = Evaluator(weight_path, device)
+    evaluator = Evaluator(weight_path, device, compiled=sp.compile_network)
     half = max(1, sp.games_per_process // 2)
     # While the GPU evaluates one group, the CPU searches in the other
     groups = [[SelfPlayGame(sp, rng) for _ in range(half)] for _ in range(2)]

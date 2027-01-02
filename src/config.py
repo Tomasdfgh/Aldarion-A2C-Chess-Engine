@@ -66,8 +66,13 @@ class TrainerConfig:
 class SelfPlayConfig:
 
     def __init__(self):
-        self.processes = 28                 # spread evenly over the GPUs
-        self.games_per_process = 128        # played at the same time, in two batches
+        # Fewer processes with more games each give the GPU larger batches. With 20x256 at 100 W,
+        # scripts/bench_selfplay.py measured these evaluations/s on warm GPUs: 28 processes with
+        # 128 games 15,900 (the setting before), 14 with 256 and compiled 20,300, 8 with 448 and
+        # compiled 18,500. Measure again after changing the network size.
+        self.processes = 14                 # spread evenly over the GPUs
+        self.games_per_process = 256        # played at the same time, in two batches
+        self.compile_network = True         # torch.compile, see agent/evaluator.py
         self.simulation_num_per_move = 200    # 400 from gen 96 to 98 promoted 4x less often, with no gain
         # Playout cap randomization (KataGo): a share of moves get a full search and become
         # policy targets; the others get a fast search without noise that only picks the move
